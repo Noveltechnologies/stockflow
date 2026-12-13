@@ -100,7 +100,7 @@ internal sealed class StockTestData(StockFlowWebFactory factory)
         return list.Select(a => a.StockAdjustmentId).ToList();
     }
 
-    /// <summary>Approved PO with one line and a Draft goods receipt for it.</summary>
+    /// <summary>Approved PO with one line and a Draft goods receipt for it (no receipt when <paramref name="received"/> is 0).</summary>
     public async Task<(PurchaseOrder Po, GoodsReceipt Receipt)> CreatePurchaseReceiptAsync(int warehouseId, int productId, decimal ordered, decimal received, decimal unitPrice)
     {
         await using var scope = await factory.ScopeForAsync(Users.Inventory);
@@ -116,6 +116,7 @@ internal sealed class StockTestData(StockFlowWebFactory factory)
         po.Submit(Guid.NewGuid(), DateTime.UtcNow, approvalThreshold: decimal.MaxValue); // auto-approved
         db.PurchaseOrders.Add(po);
         await db.SaveChangesAsync();
+        if (received == 0) return (po, null!); // open PO only
         var receipt = new GoodsReceipt
         {
             GrnNumber = "GT" + Unique(18), PurchaseOrderId = po.PurchaseOrderId, WarehouseId = warehouseId,

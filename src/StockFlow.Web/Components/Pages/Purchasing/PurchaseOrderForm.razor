@@ -1,0 +1,339 @@
+@page "/purchase-orders/new"
+@page "/purchase-orders/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.PurchaseOrdersCreate)]
+@inject IPurchaseOrderService PurchaseOrders
+@inject IPartnerLookupService Partners
+@inject IProductLookupService Products
+@inject ISettingsServiceAccessor Settings
+@inject IBusinessClock Clock
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+@* S-30 Purchase order form (mockup "PO form"): header fields, lines, totals preview and the approval hint. *@
+<PageTitle>@Title · StockFlow</PageTitle>
+<OrderStyles />
+<UnsavedChangesGuard Dirty="_dirty" />
+
+<PageHeader Title="@Title" StatusText="@(_loaded ? "Draft" : null)" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (_loaded && _editable)
+        {
+            <div class="sf-actions-row">
+                <MudButton Variant="Variant.Outlined" Color="Color.Default" OnClick="CancelAsync" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="SaveDraftAsync" Disabled="_busy">Save draft</MudButton>
+                @if (_canSubmit)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SubmitAsync" Disabled="_busy">Submit</MudButton>
+                }
+            </div>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (!_loaded)
+{
+    <MudSkeleton Height="120px" Class="mb-4" /><MudSkeleton Height="240px" />
+}
+else if (!_editable)
+{
+    <EmptyState Title="This purchase order can't be edited" Message="Only Draft purchase orders can be edited.">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/purchase-orders/{Id}")">Open the purchase order</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    @if (_rejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Rejected@(_rejectedBy is null ? "" : $" by {_rejectedBy}"):</strong> <span class="sf-preline">@_rejectedReason</span>
+        </MudAlert>
+    }
+    @if (_saveError is not null)
+    {
+        <ErrorBanner Error="_saveError" OnReload="ReloadAsync" />
+    }
+
+    <div class="sf-doc-grid">
+        <div class="sf-doc-main">
+            <MudPaper Elevation="0" Class="sf-card sf-card-body">
+                <div class="sf-form-fields">
+                    <div>
+                        <PartnerPicker Kind="PartnerKind.Supplier" Value="_supplier" ValueChanged="@(v => { _supplier = v; Changed(); })" Required="true" Disabled="_busy" />
+                        <FieldMessage Text="@Err("supplierId")" />
+                    </div>
+                    <div>
+                        <WarehouseSelect Label="Receiving warehouse" Value="_warehouseId" ValueChanged="@(v => { _warehouseId = v; Changed(); })" Required="true" Disabled="_busy" />
+                        <FieldMessage Text="@Err("warehouseId")" />
+                    </div>
+                    <div>
+                        <MudTextField T="string" Label="Supplier reference" @bind-Value="_supplierReference" @bind-Value:after="Changed" MaxLength="50"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("supplierReference") is not null)" ErrorText="@Err("supplierReference")" />
+                    </div>
+                    <div>
+                        <MudDatePicker Label="Order date" Date="_orderDate" DateChanged="@(d => { _orderDate = d; Changed(); })" DateFormat="d MMM yyyy" Culture="Fmt.Culture"
+                                       Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("orderDate") is not null)" ErrorText="@Err("orderDate")" />
+                    </div>
+                    <div>
+                        <MudDatePicker Label="Expected date" Date="_expectedDate" DateChanged="@(d => { _expectedDate = d; Changed(); })" DateFormat="d MMM yyyy" Culture="Fmt.Culture"
+                                       MinDate="_orderDate" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy"
+                                       Error="@(Err("expectedDate") is not null)" ErrorText="@Err("expectedDate")" />
+                    </div>
+                    <div>
+                        <MudTextField T="string" Label="Notes" Placeholder="Optional" @bind-Value="_notes" @bind-Value:after="Changed" MaxLength="1000" Sizing="InputSizing.Auto" Lines="1" MaxLines="5"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("notes") is not null)" ErrorText="@Err("notes")" />
+                    </div>
+                </div>
+            </MudPaper>
+
+            <MudPaper Elevation="0" Class="sf-card">
+                <div class="sf-card-head"><h2>Lines</h2></div>
+                <div class="sf-card-body">
+                    <FieldMessage Text="@Err("lines")" />
+                    <LineItemsEditor Items="_lines" OnChanged="Changed" WarehouseId="_warehouseId" PriceSource="LinePriceSource.Purchase"
+                                     DefaultTaxRatePercent="_defaultTax" Disabled="_busy" />
+                </div>
+            </MudPaper>
+        </div>
+
+        <div class="sf-doc-side">
+            <MudPaper Elevation="0" Class="sf-card sf-card-body">
+                <h2 class="sf-section-title mb-2">Totals</h2>
+                <TotalsPanel Totals="_totals" Currency="@_currency" IsPreview="true" />
+            </MudPaper>
+            @if (_totals.GrandTotal <= _threshold)
+            {
+                <div class="sf-hint-ok" role="status">
+                    At or below the @Fmt.Money(_threshold) approval threshold, so this order is <strong>approved automatically</strong> when you submit.
+                </div>
+            }
+            else
+            {
+                <div class="sf-hint-warn" role="status">
+                    Orders above @Fmt.Money(_threshold) need approval. This order will <strong>wait for an approver</strong> when you submit.
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+    [SupplyParameterFromQuery(Name = "productId")] public int? PrefillProductId { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouseId")] public int? PrefillWarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = "qty")] public decimal? PrefillQuantity { get; set; }
+
+    private List<BreadcrumbItem> _breadcrumbs = [];
+    private bool _loaded, _editable = true, _busy, _dirty, _canSubmit = true;
+    private Exception? _loadError, _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+
+    private int? _savedId;
+    private byte[]? _rowVersion;
+    private string? _number;
+    private PartnerLookupDto? _supplier;
+    private int? _warehouseId;
+    private DateTime? _orderDate, _expectedDate;
+    private string? _supplierReference, _notes, _rejectedReason, _rejectedBy;
+    private List<LineItemModel> _lines = [];
+    private StockFlow.Domain.Calculations.DocumentTotals _totals;
+    private decimal _threshold, _defaultTax;
+    private string? _currency;
+
+    private string Title => _number ?? "New purchase order";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        _loaded = false;
+        try
+        {
+            var settings = await Settings.TryGetAsync();
+            _threshold = settings?.PoApprovalThreshold ?? 0;
+            _defaultTax = settings?.DefaultTaxRatePercent ?? 0;
+            _currency = settings?.CurrencyCode;
+            if (Id is { } id)
+            {
+                var po = await PurchaseOrders.GetAsync(id);
+                _editable = po.AllowedActions.Contains(DocumentActions.Edit);
+                _canSubmit = po.AllowedActions.Contains(DocumentActions.Submit);
+                _savedId = po.PurchaseOrderId;
+                _rowVersion = po.RowVersion;
+                _number = po.PoNumber;
+                _supplier = new PartnerLookupDto(po.SupplierId, po.SupplierCode, po.SupplierName, null, null, null);
+                _warehouseId = po.WarehouseId;
+                _orderDate = OrderUi.ToDateTime(po.OrderDate);
+                _expectedDate = OrderUi.ToDateTime(po.ExpectedDate);
+                _supplierReference = po.SupplierReference;
+                _notes = po.Notes;
+                _threshold = po.ApprovalThreshold;
+                _currency = po.CurrencyCode;
+                _rejectedReason = po.RejectedReason;
+                _rejectedBy = po.RejectedByName is null ? null : $"{po.RejectedByName} on {Fmt.Date(po.RejectedAt, Clock)}";
+                _lines = po.Lines.Select(l => new LineItemModel
+                {
+                    LineId = l.PurchaseOrderLineId,
+                    Product = OrderUi.ProductRef(l.ProductId, l.Sku, l.ProductName, l.UnitCode, l.AllowsDecimal),
+                    Quantity = l.QuantityOrdered,
+                    UnitPrice = l.UnitPrice,
+                    DiscountPercent = l.DiscountPercent,
+                    TaxRatePercent = l.TaxRatePercent,
+                }).ToList();
+                _breadcrumbs = [new("Purchasing", null, true), new("Purchase orders", "/purchase-orders"), new(po.PoNumber, $"/purchase-orders/{id}"), new("Edit", null, true)];
+            }
+            else
+            {
+                _orderDate = Clock.Today.ToDateTime(TimeOnly.MinValue);
+                _warehouseId = PrefillWarehouseId;
+                if (PrefillProductId is { } productId && await Products.GetAsync(productId, PrefillWarehouseId) is { } product)
+                {
+                    _lines = [new LineItemModel { Product = product, Quantity = PrefillQuantity, UnitPrice = product.DefaultPurchasePrice, TaxRatePercent = _defaultTax }];
+                    _dirty = true;
+                }
+                _breadcrumbs = [new("Purchasing", null, true), new("Purchase orders", "/purchase-orders"), new("New", null, true)];
+            }
+            _totals = LineItemsEditor.PreviewTotals(_lines);
+            _loaded = true;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private string? Err(string field) => OrderUi.FieldError(_fieldErrors, field);
+
+    private void Changed()
+    {
+        _dirty = true;
+        _totals = LineItemsEditor.PreviewTotals(_lines);
+    }
+
+    private (PurchaseOrderSaveRequest Request, List<LineItemModel> Lines) BuildRequest()
+    {
+        var lines = _lines.Where(l => !l.IsEmpty).ToList();
+        var request = new PurchaseOrderSaveRequest
+        {
+            SupplierId = _supplier?.Id,
+            WarehouseId = _warehouseId,
+            OrderDate = OrderUi.ToDateOnly(_orderDate),
+            ExpectedDate = OrderUi.ToDateOnly(_expectedDate),
+            SupplierReference = _supplierReference,
+            Notes = _notes,
+            Lines = lines.Select(l => new PurchaseOrderLineRequest
+            {
+                PurchaseOrderLineId = l.LineId,
+                ProductId = l.Product?.ProductId ?? 0,
+                Quantity = l.Quantity ?? 0,
+                UnitPrice = l.UnitPrice ?? 0,
+                DiscountPercent = l.DiscountPercent,
+                TaxRatePercent = l.TaxRatePercent,
+            }).ToList(),
+            RowVersion = _rowVersion,
+        };
+        return (request, lines);
+    }
+
+    /// <summary>Format-only checks before calling the server (UI-R5).</summary>
+    private bool CheckFormat()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (_supplier is null) errors["supplierId"] = ["Choose a supplier."];
+        if (_warehouseId is null) errors["warehouseId"] = ["Choose the receiving warehouse."];
+        var lines = _lines.Where(l => !l.IsEmpty).ToList();
+        if (lines.Count == 0) errors["lines"] = ["Add at least one line."];
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Product is null) errors[$"lines[{i}].productId"] = ["Choose a product."];
+            else if (QuantityInput.ValidateQuantity(lines[i].Quantity ?? 0, lines[i].Product!.AllowsDecimal) is { } q) errors[$"lines[{i}].quantity"] = [q];
+        }
+        _fieldErrors = errors;
+        OrderUi.ApplyLineErrors(errors, lines);
+        _saveError = errors.Count > 0 ? AppException.Validation("form", "Please fix the highlighted fields.") : null;
+        return errors.Count == 0;
+    }
+
+    /// <summary>Create or update the draft; field errors are shown on the page and the exception is rethrown.</summary>
+    private async Task<PurchaseOrderDto> SaveOrThrowAsync()
+    {
+        var (request, lines) = BuildRequest();
+        try
+        {
+            var dto = _savedId is { } id ? await PurchaseOrders.UpdateAsync(id, request) : await PurchaseOrders.CreateAsync(request);
+            _savedId = dto.PurchaseOrderId;
+            _rowVersion = dto.RowVersion;
+            _number = dto.PoNumber;
+            for (var i = 0; i < lines.Count && i < dto.Lines.Count; i++) lines[i].LineId = dto.Lines[i].PurchaseOrderLineId;
+            _fieldErrors = new Dictionary<string, string[]>();
+            OrderUi.ApplyLineErrors(_fieldErrors, lines);
+            _saveError = null;
+            return dto;
+        }
+        catch (Exception ex)
+        {
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            OrderUi.ApplyLineErrors(_fieldErrors, lines);
+            _saveError = ex;
+            await InvokeAsync(StateHasChanged);
+            throw;
+        }
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (!CheckFormat()) return;
+        _busy = true;
+        try
+        {
+            var dto = await SaveOrThrowAsync();
+            _dirty = false;
+            Toaster.Success($"{dto.PoNumber} saved");
+            Navigation.NavigateTo($"/purchase-orders/{dto.PurchaseOrderId}");
+        }
+        catch (Exception)
+        {
+            // Shown in the banner and under the fields.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (!CheckFormat()) return;
+        var auto = _totals.GrandTotal <= _threshold;
+        var message = auto
+            ? $"The grand total {Fmt.Money(_totals.GrandTotal)} is at or below the {Fmt.Money(_threshold)} approval threshold, so the order is approved automatically and can be received."
+            : $"The grand total {Fmt.Money(_totals.GrandTotal)} is above the {Fmt.Money(_threshold)} approval threshold, so the order waits for an approver.";
+        PurchaseOrderDto? result = null;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Submit purchase order", message + "\nTotals are frozen once submitted.",
+            ConfirmText: "Submit", OnConfirm: async _ =>
+            {
+                var saved = await SaveOrThrowAsync();
+                result = await PurchaseOrders.SubmitAsync(saved.PurchaseOrderId, saved.RowVersion);
+            }));
+        if (confirmed is null || result is null) return;
+        _dirty = false;
+        Toaster.Success(result.Status == PurchaseOrderStatus.Approved ? $"{result.PoNumber} approved automatically" : $"{result.PoNumber} submitted for approval");
+        Navigation.NavigateTo($"/purchase-orders/{result.PurchaseOrderId}");
+    }
+
+    private void CancelAsync() => Navigation.NavigateTo(_savedId is { } id && Id is not null ? $"/purchase-orders/{id}" : "/purchase-orders");
+
+    private async Task ReloadAsync()
+    {
+        _dirty = false;
+        _saveError = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (Id is not null) await LoadAsync();
+        else Navigation.Refresh(forceReload: true);
+    }
+}

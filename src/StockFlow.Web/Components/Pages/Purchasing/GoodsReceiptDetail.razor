@@ -1,0 +1,188 @@
+@page "/goods-receipts/{Id:int}"
+@attribute [Authorize(Policy = Permissions.PurchaseOrdersView)]
+@inject IGoodsReceiptService Receipts
+@inject ICurrentUser CurrentUser
+@inject IBusinessClock Clock
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject Toaster Toaster
+
+@* S-33 Goods receipt detail: read-only once posted; Print receipt note, Reverse (reason), links to the PO and the ledger. *@
+<PageTitle>@(_receipt?.GrnNumber ?? "Goods receipt") · StockFlow</PageTitle>
+<OrderStyles />
+
+@if (_error is not null)
+{
+    <PageHeader Title="Goods receipt" Breadcrumbs="Crumbs(null)" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_receipt is null)
+{
+    <MudSkeleton Height="56px" /><MudSkeleton Height="90px" Class="my-4" /><MudSkeleton Height="220px" />
+}
+else
+{
+    <PageHeader Title="@_receipt.GrnNumber" Status="_receipt.Status" Breadcrumbs="Crumbs(_receipt.GrnNumber)">
+        <Actions>
+            <ActionBar Allowed="_receipt.AllowedActions" Definitions="_actions" Disabled="_busy" Primary="@OrderUi.PrimaryOf(_receipt.AllowedActions, DocumentActions.Post)"
+                       OnAction="OnActionAsync" />
+        </Actions>
+    </PageHeader>
+
+    @if (_receipt.Status == PostedDocumentStatus.Reversed)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Reversed by @_receipt.ReversedByName on @Fmt.Date(_receipt.ReversedAt, Clock):</strong> <span class="sf-preline">@_receipt.ReverseReason</span>
+        </MudAlert>
+    }
+
+    <MudPaper Elevation="0" Class="sf-card sf-facts-card mb-4">
+        <div><div class="sf-fact-label">Purchase order</div><div class="sf-fact-value"><a class="sf-link" href="@($"/purchase-orders/{_receipt.PurchaseOrderId}")">@_receipt.PoNumber</a></div></div>
+        <div><div class="sf-fact-label">Supplier</div><div class="sf-fact-value">@_receipt.SupplierName</div></div>
+        <div><div class="sf-fact-label">Warehouse</div><div class="sf-fact-value">@_receipt.WarehouseName</div></div>
+        <div><div class="sf-fact-label">Delivery note</div><div class="sf-fact-value">@(_receipt.SupplierDeliveryNote ?? "—")</div></div>
+        <div>
+            <div class="sf-fact-label">@(_receipt.PostedAt is null ? "Created" : "Received")</div>
+            <div class="sf-fact-value">@(_receipt.PostedAt is null ? OrderUi.WhoWhen(_receipt.CreatedByName, _receipt.CreatedAt, Clock) : OrderUi.WhoWhen(_receipt.PostedByName, _receipt.PostedAt, Clock))</div>
+        </div>
+        <div><div class="sf-fact-label">Total value</div><div class="sf-fact-value sf-fact-value--big">@Fmt.Money(_receipt.TotalValue)</div></div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card mb-4">
+        <div class="sf-card-head">
+            <h2>Lines</h2>
+            @if (_receipt.StockPostingId is not null && CurrentUser.HasPermission(Permissions.InventoryView))
+            {
+                <a class="sf-link" href="@($"/inventory/movements?search={Uri.EscapeDataString(_receipt.GrnNumber)}")">View in stock ledger</a>
+            }
+        </div>
+        <div style="overflow-x:auto">
+            <table class="sf-doc-table">
+                <thead>
+                    <tr>
+                        <th>Product</th><th class="sf-num">Ordered</th><th class="sf-num">Received before</th><th class="sf-num">Received</th>
+                        <th class="sf-num">Unit cost</th><th class="sf-num">Value</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var l in _receipt.Lines)
+                    {
+                        <tr>
+                            <td class="sf-product-cell"><div class="sf-sku">@l.Sku · @l.ProductName</div><div class="sf-unit">@l.UnitCode</div></td>
+                            <td class="sf-num">@Fmt.Qty(l.QuantityOrdered)</td>
+                            <td class="sf-num">@Fmt.Qty(l.QuantityReceivedBefore)</td>
+                            <td class="sf-num"><strong>@Fmt.Qty(l.QuantityReceived)</strong></td>
+                            <td class="sf-num">@Fmt.Price(l.UnitCost)</td>
+                            <td class="sf-num">@Fmt.Money(l.LineValue)</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="3">@_receipt.Lines.Count line(s)</td>
+                        <td class="sf-num">@Fmt.Qty(_receipt.TotalQuantity)</td>
+                        <td></td>
+                        <td class="sf-num">@Fmt.Money(_receipt.TotalValue) @_receipt.CurrencyCode</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        @if (_receipt.Notes is not null)
+        {
+            <div class="sf-card-body" style="border-top:1px solid var(--sf-border)">
+                <div class="sf-fact-label">Notes</div><div class="sf-preline">@_receipt.Notes</div>
+            </div>
+        }
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card sf-card-body">
+        <h2 class="sf-section-title mb-2">History</h2>
+        <DocumentEvents Events="Events()" />
+        <HistoryTimeline @ref="_history" EntityType="GoodsReceipt" EntityId="@_receipt.GoodsReceiptId.ToString()" />
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private readonly IReadOnlyList<ActionDefinition> _actions = OrderUi.PostedDocumentActions("Print receipt note");
+    private GoodsReceiptDto? _receipt;
+    private Exception? _error;
+    private bool _busy;
+    private HistoryTimeline? _history;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_receipt?.GoodsReceiptId != Id) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _receipt = await Receipts.GetAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+            _receipt = null;
+        }
+    }
+
+    private static List<BreadcrumbItem> Crumbs(string? number) =>
+        [new("Purchasing", null, true), new("Goods receipts", "/goods-receipts"), new(number ?? "…", null, true)];
+
+    private IReadOnlyList<DocumentEvents.Event> Events() =>
+    [
+        new("Created", _receipt!.CreatedByName, _receipt.CreatedAt),
+        new("Posted", _receipt.PostedByName, _receipt.PostedAt),
+        new("Reversed", _receipt.ReversedByName, _receipt.ReversedAt, _receipt.ReverseReason),
+    ];
+
+    private string LinesText() => string.Join("\n", _receipt!.Lines.Select(l => $"• {Fmt.Qty(l.QuantityReceived)} {l.UnitCode} {l.Sku} · {l.ProductName}"));
+
+    private async Task OnActionAsync(string action)
+    {
+        var r = _receipt!;
+        GoodsReceiptDto? result = null;
+        string? toast = null;
+        switch (action)
+        {
+            case DocumentActions.Edit:
+                Navigation.NavigateTo($"/goods-receipts/{r.GoodsReceiptId}/edit");
+                return;
+            case OrderDocumentActions.Print:
+                _busy = true;
+                try { await OrderUi.DownloadPdfAsync(JS, r.GrnNumber, await Receipts.GetPdfAsync(r.GoodsReceiptId)); }
+                catch (Exception ex) { Toaster.Error(ex); }
+                finally { _busy = false; }
+                return;
+            case DocumentActions.Delete:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Delete draft receipt", $"This deletes {r.GrnNumber}. Nothing has been added to stock.",
+                        ConfirmText: "Delete", Destructive: true, OnConfirm: _ => Receipts.DeleteAsync(r.GoodsReceiptId, r.RowVersion))) is null) return;
+                Toaster.Success($"{r.GrnNumber} deleted");
+                Navigation.NavigateTo($"/purchase-orders/{r.PurchaseOrderId}");
+                return;
+            case DocumentActions.Post:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Post goods receipt",
+                        $"This adds the quantities below to {r.WarehouseName} and cannot be edited afterwards.\n{LinesText()}", ConfirmText: "Post receipt",
+                        OnConfirm: async ctx => result = await Receipts.PostAsync(r.GoodsReceiptId, r.RowVersion, ctx.IdempotencyKey))) is null) return;
+                toast = $"{r.GrnNumber} posted";
+                break;
+            case DocumentActions.Reverse:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Reverse goods receipt",
+                        $"This removes the quantities below from {r.WarehouseName} again and reopens them on {r.PoNumber}. It fails if the stock has already been used.\n{LinesText()}",
+                        ConfirmText: "Reverse", Destructive: true, RequireReason: true, ReasonLabel: "Reason for reversing",
+                        OnConfirm: async ctx => result = await Receipts.ReverseAsync(r.GoodsReceiptId, ctx.Reason!, r.RowVersion, ctx.IdempotencyKey))) is null) return;
+                toast = $"{r.GrnNumber} reversed";
+                break;
+            default:
+                return;
+        }
+        if (result is not null) _receipt = result;
+        if (toast is not null) Toaster.Success(toast);
+        if (_history is not null) await _history.LoadAsync();
+    }
+}

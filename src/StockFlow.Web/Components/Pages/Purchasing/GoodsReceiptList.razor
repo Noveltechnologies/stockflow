@@ -1,0 +1,100 @@
+@page "/goods-receipts"
+@attribute [Authorize(Policy = Permissions.PurchaseOrdersView)]
+@inject IGoodsReceiptService Receipts
+@inject IPartnerLookupService Partners
+@inject IBusinessClock Clock
+@inject NavigationManager Navigation
+
+@* S-33 Goods receipt list. Receipts are created from a purchase order ("Receive goods"), so there is no New button. *@
+<PageTitle>Goods receipts · StockFlow</PageTitle>
+<OrderStyles />
+
+<PageHeader Title="Goods receipts" Breadcrumbs="_breadcrumbs" />
+
+<FilterBar SearchPlaceholder="GRN, PO number or delivery note" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <PartnerPicker Kind="PartnerKind.Supplier" Value="_supplier" ValueChanged="OnSupplierChanged" Label="Supplier" />
+    <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
+    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+               Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:160px">
+        @foreach (var s in Enum.GetValues<PostedDocumentStatus>())
+        {
+            <MudSelectItem T="string" Value="@s.ToString()">@EnumDisplay.Label(s)</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="GoodsReceiptListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+            OnRowClick="@(r => Navigation.NavigateTo($"/goods-receipts/{r.GoodsReceiptId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.GrnNumber" Title="Receipt" />
+        <PropertyColumn Property="x => x.Date" Title="Date">
+            <CellTemplate>@Fmt.Date(context.Item.Date, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.PoNumber" Title="Purchase order" />
+        <PropertyColumn Property="x => x.SupplierName" Title="Supplier" />
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.LineCount" Title="Lines" HeaderClass="sf-num" CellClass="sf-num" />
+        <PropertyColumn Property="x => x.TotalQuantity" Title="Quantity" HeaderClass="sf-num" CellClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.TotalQuantity)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.ReceivedByName" Title="Received by" />
+        <PropertyColumn Property="x => x.Status" Title="Status">
+            <CellTemplate><StatusBadge Status="context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Title="No goods receipts yet" Message="Open an approved purchase order and choose Receive goods to record a delivery.">
+            <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="/purchase-orders?tab=open-for-receipt">Orders open for receipt</MudButton></Action>
+        </EmptyState>
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private static readonly string[] FilterKeys = ["supplierId", "warehouseId", "status"];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Purchasing", null, true), new("Goods receipts", null, true)];
+
+    [SupplyParameterFromQuery(Name = "search")] public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+    [SupplyParameterFromQuery(Name = "supplierId")] public int? SupplierId { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouseId")] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+
+    private SfDataGrid<GoodsReceiptListItemDto>? _grid;
+    private PartnerLookupDto? _supplier;
+    private string? _filterKey;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(Search) || From is not null || To is not null || SupplierId is not null || WarehouseId is not null || Status is not null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{Search}|{From}|{To}|{SupplierId}|{WarehouseId}|{Status}";
+        if (_supplier?.Id != SupplierId)
+        {
+            try { _supplier = SupplierId is { } id ? await Partners.GetSupplierAsync(id) : null; }
+            catch (Exception) { _supplier = null; }
+        }
+        if (_filterKey is not null && key != _filterKey && _grid is not null) await _grid.Reload();
+        _filterKey = key;
+    }
+
+    private Task<PagedResult<GoodsReceiptListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) => Receipts.ListAsync(new GoodsReceiptFilter
+    {
+        Status = Enum.TryParse<PostedDocumentStatus>(Status, out var s) ? s : null,
+        SupplierId = SupplierId,
+        WarehouseId = WarehouseId,
+        From = UrlState.GetDate(Navigation, "from"),
+        To = UrlState.GetDate(Navigation, "to"),
+    }, request, ct);
+
+    private void OnSupplierChanged(PartnerLookupDto? supplier)
+    {
+        _supplier = supplier;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["supplierId"] = supplier?.Id, ["page"] = null });
+    }
+
+    private void ClearFilters() => UrlState.Set(Navigation, new Dictionary<string, object?>
+    {
+        ["search"] = null, ["from"] = null, ["to"] = null, ["supplierId"] = null, ["warehouseId"] = null, ["status"] = null, ["page"] = null,
+    });
+}

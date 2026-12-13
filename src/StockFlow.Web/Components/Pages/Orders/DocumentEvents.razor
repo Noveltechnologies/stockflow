@@ -1,0 +1,23 @@
+@inject IBusinessClock Clock
+@* Key workflow events from the document itself (created, submitted, approved, …), above the audit timeline. *@
+@if (Events.Any(e => e.At is not null))
+{
+    <ul class="sf-events">
+        @foreach (var e in Events.Where(e => e.At is not null).OrderByDescending(e => e.At))
+        {
+            <li>
+                <strong>@e.What</strong> <span class="sf-text-secondary">by @e.Who · @Fmt.DateTime(e.At, Clock)</span>
+                @if (!string.IsNullOrWhiteSpace(e.Note))
+                {
+                    <div class="sf-caption sf-text-secondary sf-preline">@e.Note</div>
+                }
+            </li>
+        }
+    </ul>
+}
+
+@code {
+    public sealed record Event(string What, string? Who, DateTime? At, string? Note = null);
+
+    [Parameter, EditorRequired] public IReadOnlyList<Event> Events { get; set; } = [];
+}

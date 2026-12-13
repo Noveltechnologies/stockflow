@@ -1,0 +1,100 @@
+@page "/dispatches"
+@attribute [Authorize(Policy = Permissions.SalesOrdersView)]
+@inject ISalesDispatchService Dispatches
+@inject IPartnerLookupService Partners
+@inject IBusinessClock Clock
+@inject NavigationManager Navigation
+
+@* S-38 Dispatch list. Dispatches are created from a confirmed sales order ("Dispatch goods"), so there is no New button. *@
+<PageTitle>Dispatches · StockFlow</PageTitle>
+<OrderStyles />
+
+<PageHeader Title="Dispatches" Breadcrumbs="_breadcrumbs" />
+
+<FilterBar SearchPlaceholder="Dispatch, SO number or carrier reference" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <PartnerPicker Kind="PartnerKind.Customer" Value="_customer" ValueChanged="OnCustomerChanged" Label="Customer" />
+    <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
+    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+               Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:160px">
+        @foreach (var s in Enum.GetValues<PostedDocumentStatus>())
+        {
+            <MudSelectItem T="string" Value="@s.ToString()">@EnumDisplay.Label(s)</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="SalesDispatchListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+            OnRowClick="@(r => Navigation.NavigateTo($"/dispatches/{r.SalesDispatchId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.DispatchNumber" Title="Dispatch" />
+        <PropertyColumn Property="x => x.Date" Title="Date">
+            <CellTemplate>@Fmt.Date(context.Item.Date, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.SoNumber" Title="Sales order" />
+        <PropertyColumn Property="x => x.CustomerName" Title="Customer" />
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.LineCount" Title="Lines" HeaderClass="sf-num" CellClass="sf-num" />
+        <PropertyColumn Property="x => x.TotalQuantity" Title="Quantity" HeaderClass="sf-num" CellClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.TotalQuantity)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.DispatchedByName" Title="Dispatched by" />
+        <PropertyColumn Property="x => x.Status" Title="Status">
+            <CellTemplate><StatusBadge Status="context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Title="No dispatches yet" Message="Open a confirmed sales order and choose Dispatch goods to ship it.">
+            <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="/sales-orders?tab=awaiting-dispatch">Orders awaiting dispatch</MudButton></Action>
+        </EmptyState>
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private static readonly string[] FilterKeys = ["customerId", "warehouseId", "status"];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Sales", null, true), new("Dispatches", null, true)];
+
+    [SupplyParameterFromQuery(Name = "search")] public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+    [SupplyParameterFromQuery(Name = "customerId")] public int? CustomerId { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouseId")] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+
+    private SfDataGrid<SalesDispatchListItemDto>? _grid;
+    private PartnerLookupDto? _customer;
+    private string? _filterKey;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(Search) || From is not null || To is not null || CustomerId is not null || WarehouseId is not null || Status is not null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{Search}|{From}|{To}|{CustomerId}|{WarehouseId}|{Status}";
+        if (_customer?.Id != CustomerId)
+        {
+            try { _customer = CustomerId is { } id ? await Partners.GetCustomerAsync(id) : null; }
+            catch (Exception) { _customer = null; }
+        }
+        if (_filterKey is not null && key != _filterKey && _grid is not null) await _grid.Reload();
+        _filterKey = key;
+    }
+
+    private Task<PagedResult<SalesDispatchListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) => Dispatches.ListAsync(new SalesDispatchFilter
+    {
+        Status = Enum.TryParse<PostedDocumentStatus>(Status, out var s) ? s : null,
+        CustomerId = CustomerId,
+        WarehouseId = WarehouseId,
+        From = UrlState.GetDate(Navigation, "from"),
+        To = UrlState.GetDate(Navigation, "to"),
+    }, request, ct);
+
+    private void OnCustomerChanged(PartnerLookupDto? customer)
+    {
+        _customer = customer;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["customerId"] = customer?.Id, ["page"] = null });
+    }
+
+    private void ClearFilters() => UrlState.Set(Navigation, new Dictionary<string, object?>
+    {
+        ["search"] = null, ["from"] = null, ["to"] = null, ["customerId"] = null, ["warehouseId"] = null, ["status"] = null, ["page"] = null,
+    });
+}

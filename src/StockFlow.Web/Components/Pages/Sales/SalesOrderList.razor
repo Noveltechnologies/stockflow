@@ -1,0 +1,176 @@
+@page "/sales-orders"
+@attribute [Authorize(Policy = Permissions.SalesOrdersView)]
+@inject ISalesOrderService SalesOrders
+@inject IPartnerLookupService Partners
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject Toaster Toaster
+
+@* S-34 Sales order list: status tabs (URL ?tab=), filter bar, server-paged grid. *@
+<PageTitle>Sales orders · StockFlow</PageTitle>
+<OrderStyles />
+
+<PageHeader Title="Sales orders" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (CurrentUser.HasPermission(Permissions.SalesOrdersCreate))
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/sales-orders/new"
+                       StartIcon="@Icons.Material.Outlined.Add">New sales order</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<MudTabs ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged" Elevation="0" Class="sf-tabs-bar" TabPanelsClass="d-none">
+    @foreach (var (key, label) in Tabs)
+    {
+        <MudTabPanel Text="@label" ID="@key" />
+    }
+</MudTabs>
+
+<FilterBar SearchPlaceholder="SO number or customer reference" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <PartnerPicker Kind="PartnerKind.Customer" Value="_customer" ValueChanged="OnCustomerChanged" Label="Customer" />
+    <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
+    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+               Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:180px">
+        @foreach (var s in Enum.GetValues<SalesOrderStatus>())
+        {
+            <MudSelectItem T="string" Value="@s.ToString()">@EnumDisplay.Label(s)</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="SalesOrderListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+            OnRowClick="@(r => Navigation.NavigateTo($"/sales-orders/{r.SalesOrderId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.SoNumber" Title="SO number" />
+        <PropertyColumn Property="x => x.OrderDate" Title="Order date">
+            <CellTemplate>@Fmt.Date(context.Item.OrderDate)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.CustomerName" Title="Customer" />
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.RequestedDate" Title="Requested">
+            <CellTemplate>@Fmt.Date(context.Item.RequestedDate)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.GrandTotal" Title="Grand total" HeaderClass="sf-num" CellClass="sf-num">
+            <CellTemplate>@Fmt.Money(context.Item.GrandTotal)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.DispatchedPercent" Title="% dispatched">
+            <CellTemplate>
+                <span class="sf-mini-progress">
+                    <span class="sf-progress-track"><span class="sf-progress-fill" style="display:block;width:@(context.Item.DispatchedPercent)%"></span></span>
+                    <span>@context.Item.DispatchedPercent.ToString("0") %</span>
+                </span>
+            </CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Status" Title="Status">
+            <CellTemplate><StatusBadge Status="context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Title="No sales orders yet" Message="Customer orders you take appear here.">
+            <Action>
+                @if (CurrentUser.HasPermission(Permissions.SalesOrdersCreate))
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/sales-orders/new">New sales order</MudButton>
+                }
+            </Action>
+        </EmptyState>
+    </EmptyContent>
+    <ExportContent>
+        @if (CurrentUser.HasPermission(Permissions.ReportsExport))
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Disabled="_exporting" OnClick="ExportAsync">Export</MudButton>
+        }
+    </ExportContent>
+</SfDataGrid>
+
+@code {
+    private static readonly (string Key, string Label)[] Tabs =
+    [
+        (SalesOrderTabs.All, "All"),
+        (SalesOrderTabs.Drafts, "Drafts"),
+        (SalesOrderTabs.AwaitingDispatch, "Awaiting dispatch"),
+        (SalesOrderTabs.ClosedAndCancelled, "Closed and cancelled"),
+    ];
+    private static readonly string[] FilterKeys = ["customerId", "warehouseId", "status"];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Sales", null, true), new("Sales orders", null, true)];
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+    [SupplyParameterFromQuery(Name = "search")] public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+    [SupplyParameterFromQuery(Name = "customerId")] public int? CustomerId { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouseId")] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+
+    private SfDataGrid<SalesOrderListItemDto>? _grid;
+    private PartnerLookupDto? _customer;
+    private string? _filterKey;
+    private bool _exporting;
+
+    private int TabIndex => Math.Max(0, Array.FindIndex(Tabs, t => t.Key == Tab));
+    private bool HasFilters => !string.IsNullOrWhiteSpace(Search) || From is not null || To is not null || CustomerId is not null || WarehouseId is not null || Status is not null;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{Tab}|{Search}|{From}|{To}|{CustomerId}|{WarehouseId}|{Status}";
+        if (_customer?.Id != CustomerId)
+        {
+            try { _customer = CustomerId is { } id ? await Partners.GetCustomerAsync(id) : null; }
+            catch (Exception) { _customer = null; }
+        }
+        if (_filterKey is not null && key != _filterKey && _grid is not null) await _grid.Reload();
+        _filterKey = key;
+    }
+
+    private SalesOrderFilter Filter() => new()
+    {
+        Tab = Tab,
+        Status = Enum.TryParse<SalesOrderStatus>(Status, out var s) ? s : null,
+        CustomerId = CustomerId,
+        WarehouseId = WarehouseId,
+        From = UrlState.GetDate(Navigation, "from"),
+        To = UrlState.GetDate(Navigation, "to"),
+    };
+
+    private Task<PagedResult<SalesOrderListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) => SalesOrders.ListAsync(Filter(), request, ct);
+
+    private void OnTabChanged(int index) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["tab"] = index == 0 ? null : Tabs[index].Key, ["page"] = null });
+
+    private void OnCustomerChanged(PartnerLookupDto? customer)
+    {
+        _customer = customer;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["customerId"] = customer?.Id, ["page"] = null });
+    }
+
+    private void ClearFilters() => UrlState.Set(Navigation, new Dictionary<string, object?>
+    {
+        ["search"] = null, ["from"] = null, ["to"] = null, ["customerId"] = null, ["warehouseId"] = null, ["status"] = null, ["page"] = null,
+    });
+
+    private async Task ExportAsync()
+    {
+        _exporting = true;
+        try
+        {
+            var filter = Filter();
+            await OrderUi.ExportCsvAsync<SalesOrderListItemDto>(JS, "sales-orders.csv", req => SalesOrders.ListAsync(filter, req), null, Search,
+            [
+                ("SO number", r => r.SoNumber), ("Order date", r => r.OrderDate.ToString("yyyy-MM-dd")), ("Customer", r => r.CustomerName),
+                ("Customer reference", r => r.CustomerReference ?? ""), ("Warehouse", r => r.WarehouseName),
+                ("Requested date", r => r.RequestedDate?.ToString("yyyy-MM-dd") ?? ""), ("Grand total", r => OrderUi.CsvNumber(r.GrandTotal)),
+                ("% dispatched", r => OrderUi.CsvNumber(r.DispatchedPercent)), ("Status", r => EnumDisplay.Label(r.Status)),
+            ]);
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ex);
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
+}

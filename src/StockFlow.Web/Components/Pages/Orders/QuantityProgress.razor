@@ -1,0 +1,17 @@
+@* "800 of 1,200" with a progress bar (S-31 lines). Display only: the numbers come from the server. *@
+<div class="sf-progress">
+    <div class="@($"sf-progress-label {(Done ? "sf-progress-label--done" : "")}")">
+        @Fmt.Qty(Value) of @Fmt.Qty(Of)@(Done ? " · complete" : "")
+    </div>
+    <div class="sf-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@Percent">
+        <div class="@($"sf-progress-fill {(Done ? "sf-progress-fill--done" : "")}")" style="width:@(Percent)%"></div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public decimal Value { get; set; }
+    [Parameter] public decimal Of { get; set; }
+
+    private bool Done => Of > 0 && Value >= Of;
+    private int Percent => Of <= 0 ? 0 : (int)Math.Clamp(Math.Round(Value / Of * 100m), 0, 100);
+}

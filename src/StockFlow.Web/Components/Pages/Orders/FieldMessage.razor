@@ -1,0 +1,9 @@
+@* A server or format message under a field (form pattern 2). *@
+@if (!string.IsNullOrWhiteSpace(Text))
+{
+    <div class="sf-field-error" role="alert">@Text</div>
+}
+
+@code {
+    [Parameter] public string? Text { get; set; }
+}

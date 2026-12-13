@@ -1,0 +1,33 @@
+@inject IBusinessClock Clock
+@* Goods receipts of a purchase order (S-31 Receipts tab and card). *@
+<table class="sf-doc-table">
+    <thead>
+        <tr>
+            <th>Receipt</th><th>Date</th><th>Lines</th><th>Status</th>
+            @if (ShowReceivedBy)
+            {
+                <th>Received by</th>
+            }
+        </tr>
+    </thead>
+    <tbody>
+        @foreach (var r in Receipts)
+        {
+            <tr>
+                <td><a class="sf-link" href="@($"/goods-receipts/{r.GoodsReceiptId}")">@r.GrnNumber</a></td>
+                <td>@Fmt.Date(r.Date, Clock)</td>
+                <td>@r.LinesSummary</td>
+                <td><StatusBadge Status="r.Status" /></td>
+                @if (ShowReceivedBy)
+                {
+                    <td>@r.ReceivedByName</td>
+                }
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<GoodsReceiptSummaryDto> Receipts { get; set; } = [];
+    [Parameter] public bool ShowReceivedBy { get; set; }
+}

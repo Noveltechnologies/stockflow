@@ -1,0 +1,292 @@
+@page "/purchase-orders/{Id:int}"
+@attribute [Authorize(Policy = Permissions.PurchaseOrdersView)]
+@inject IPurchaseOrderService PurchaseOrders
+@inject IBusinessClock Clock
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject Toaster Toaster
+
+@* S-31 Purchase order detail (mockup "PO detail"): key facts, Lines / Receipts / History, actions from allowedActions. *@
+<PageTitle>@(_po?.PoNumber ?? "Purchase order") · StockFlow</PageTitle>
+<OrderStyles />
+
+@if (_error is not null)
+{
+    <PageHeader Title="Purchase order" Breadcrumbs="Crumbs(null)" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_po is null)
+{
+    <MudSkeleton Height="56px" /><MudSkeleton Height="90px" Class="my-4" /><MudSkeleton Height="260px" />
+}
+else
+{
+    <PageHeader Title="@_po.PoNumber" Status="_po.Status" Breadcrumbs="Crumbs(_po.PoNumber)">
+        <Actions>
+            <ActionBar Allowed="_po.AllowedActions" Definitions="OrderUi.PurchaseOrderActions" Disabled="_busy"
+                       Primary="@OrderUi.PrimaryOf(_po.AllowedActions, DocumentActions.CreateReceipt, DocumentActions.Approve, DocumentActions.Submit)"
+                       OnAction="OnActionAsync" />
+        </Actions>
+    </PageHeader>
+
+    @if (_po.RejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Rejected@(_po.RejectedByName is null ? "" : $" by {_po.RejectedByName}")@(_po.RejectedAt is null ? "" : $" on {Fmt.Date(_po.RejectedAt, Clock)}"):</strong>
+            <span class="sf-preline">@_po.RejectedReason</span>
+            <div class="sf-caption mt-1">Edit the order and submit it again.</div>
+        </MudAlert>
+    }
+    @if (_po.CancelReason is not null)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Cancelled by @_po.CancelledByName on @Fmt.Date(_po.CancelledAt, Clock):</strong> <span class="sf-preline">@_po.CancelReason</span>
+        </MudAlert>
+    }
+    @if (_po.CloseReason is not null)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Short-closed by @_po.ClosedByName on @Fmt.Date(_po.ClosedAt, Clock):</strong> <span class="sf-preline">@_po.CloseReason</span>
+        </MudAlert>
+    }
+
+    <MudPaper Elevation="0" Class="sf-card sf-facts-card mb-4">
+        <div><div class="sf-fact-label">Supplier</div><div class="sf-fact-value">@_po.SupplierName</div></div>
+        <div><div class="sf-fact-label">Receiving warehouse</div><div class="sf-fact-value">@_po.WarehouseName</div></div>
+        <div><div class="sf-fact-label">Order date</div><div class="sf-fact-value">@Fmt.Date(_po.OrderDate)</div></div>
+        <div><div class="sf-fact-label">Expected</div><div class="sf-fact-value">@(_po.ExpectedDate is null ? "—" : Fmt.Date(_po.ExpectedDate))</div></div>
+        <div>
+            <div class="sf-fact-label">Approved</div>
+            <div class="sf-fact-value">
+                @if (_po.ApprovedByName is null)
+                {
+                    <span>@(_po.SubmittedAt is null ? "—" : "Awaiting approval")</span>
+                }
+                else if (_po.IsAutoApproved)
+                {
+                    <span>Auto-approved · @Fmt.Date(_po.ApprovedAt, Clock)</span>
+                }
+                else
+                {
+                    <span>@OrderUi.WhoWhen(_po.ApprovedByName, _po.ApprovedAt, Clock)</span>
+                }
+            </div>
+        </div>
+        <div><div class="sf-fact-label">Grand total</div><div class="sf-fact-value sf-fact-value--big">@Fmt.Money(_po.GrandTotal)</div></div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card mb-4">
+        <MudTabs ActivePanelIndex="_tab" ActivePanelIndexChanged="OnTabChanged" Elevation="0" ApplyEffectsToContainer="true" TabPanelsClass="pa-0">
+            <MudTabPanel Text="Lines">
+                <div style="overflow-x:auto">
+                    <table class="sf-doc-table">
+                        <thead>
+                            <tr>
+                                <th>Product</th><th>Received</th><th class="sf-num">Ordered</th><th class="sf-num">Outstanding</th>
+                                <th class="sf-num">Unit price</th><th class="sf-num">Disc %</th><th class="sf-num">Tax %</th><th class="sf-num">Line total</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var l in _po.Lines)
+                            {
+                                <tr>
+                                    <td class="sf-product-cell"><div class="sf-sku">@l.Sku · @l.ProductName</div><div class="sf-unit">@l.UnitCode</div></td>
+                                    <td><QuantityProgress Value="l.QuantityReceived" Of="l.QuantityOrdered" /></td>
+                                    <td class="sf-num">@Fmt.Qty(l.QuantityOrdered)</td>
+                                    <td class="sf-num">@if (l.QuantityOutstanding > 0) { <strong>@Fmt.Qty(l.QuantityOutstanding)</strong> } else { @Fmt.Qty(0m) }</td>
+                                    <td class="sf-num">@Fmt.Price(l.UnitPrice)</td>
+                                    <td class="sf-num">@l.DiscountPercent.ToString("0.##", Fmt.Culture)</td>
+                                    <td class="sf-num">@l.TaxRatePercent.ToString("0.##", Fmt.Culture)</td>
+                                    <td class="sf-num">@Fmt.Money(l.LineTotal)</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="5">@_po.Lines.Count(l => l.QuantityOutstanding == 0) of @_po.Lines.Count lines complete</td>
+                                <td colspan="2" class="sf-num sf-text-secondary" style="font-weight:400">Sub-total</td>
+                                <td class="sf-num">@Fmt.Money(_po.SubTotal)</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </MudTabPanel>
+            <MudTabPanel Text="@($"Receipts ({_po.Receipts.Count})")">
+                @if (_po.Receipts.Count == 0)
+                {
+                    <EmptyState Message="No goods receipts yet. Receipts posted against this order appear here." Icon="@Icons.Material.Outlined.MoveToInbox" />
+                }
+                else
+                {
+                    <ReceiptsTable Receipts="_po.Receipts" ShowReceivedBy="true" />
+                }
+            </MudTabPanel>
+            <MudTabPanel Text="History">
+                <div class="pa-4">
+                    <DocumentEvents Events="Events()" />
+                    <HistoryTimeline @ref="_history" EntityType="PurchaseOrder" EntityId="@_po.PurchaseOrderId.ToString()" />
+                </div>
+            </MudTabPanel>
+        </MudTabs>
+    </MudPaper>
+
+    <div class="sf-doc-grid">
+        <MudPaper Elevation="0" Class="sf-card">
+            <div class="sf-card-head"><h2>Goods receipts</h2></div>
+            @if (_po.Receipts.Count == 0)
+            {
+                <div class="sf-card-body sf-text-secondary">Nothing received yet.</div>
+            }
+            else
+            {
+                <ReceiptsTable Receipts="_po.Receipts" />
+            }
+            @if (_po.Notes is not null)
+            {
+                <div class="sf-card-body" style="border-top:1px solid var(--sf-border)">
+                    <div class="sf-fact-label">Notes</div><div class="sf-preline">@_po.Notes</div>
+                </div>
+            }
+        </MudPaper>
+        <MudPaper Elevation="0" Class="sf-card sf-card-body">
+            <h2 class="sf-section-title mb-2">Totals</h2>
+            <TotalsPanel Totals="@(new StockFlow.Domain.Calculations.DocumentTotals(_po.SubTotal, _po.DiscountTotal, _po.TaxTotal, _po.GrandTotal))" Currency="@_po.CurrencyCode" />
+        </MudPaper>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? TabName { get; set; }
+
+    private PurchaseOrderDto? _po;
+    private Exception? _error;
+    private bool _busy;
+    private int _tab;
+    private HistoryTimeline? _history;
+    private static readonly string[] TabNames = ["lines", "receipts", "history"];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        _tab = Math.Max(0, Array.IndexOf(TabNames, TabName));
+        if (_po?.PurchaseOrderId != Id) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _po = await PurchaseOrders.GetAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+            _po = null;
+        }
+    }
+
+    private static List<BreadcrumbItem> Crumbs(string? number) =>
+        [new("Purchasing", null, true), new("Purchase orders", "/purchase-orders"), new(number ?? "…", null, true)];
+
+    private void OnTabChanged(int index)
+    {
+        _tab = index;
+        UrlState.Set(Navigation, "tab", index == 0 ? null : TabNames[index]);
+    }
+
+    private IReadOnlyList<DocumentEvents.Event> Events() =>
+    [
+        new("Created", _po!.CreatedByName, _po.CreatedAt),
+        new("Submitted", _po.SubmittedByName, _po.SubmittedAt),
+        new(_po.IsAutoApproved ? "Approved automatically" : "Approved", _po.ApprovedByName, _po.ApprovedAt),
+        new("Rejected", _po.RejectedByName, _po.RejectedAt, _po.RejectedReason),
+        new("Short-closed", _po.ClosedByName, _po.ClosedAt, _po.CloseReason),
+        new("Cancelled", _po.CancelledByName, _po.CancelledAt, _po.CancelReason),
+    ];
+
+    private async Task OnActionAsync(string action)
+    {
+        var po = _po!;
+        PurchaseOrderDto? result = null;
+        string? toast = null;
+        switch (action)
+        {
+            case DocumentActions.Edit:
+                Navigation.NavigateTo($"/purchase-orders/{po.PurchaseOrderId}/edit");
+                return;
+            case DocumentActions.CreateReceipt:
+                Navigation.NavigateTo($"/purchase-orders/{po.PurchaseOrderId}/receipts/new");
+                return;
+            case OrderDocumentActions.Print:
+                await PrintAsync(po);
+                return;
+            case DocumentActions.Delete:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Delete draft", $"This deletes {po.PoNumber} permanently. Its number is not reused.",
+                        ConfirmText: "Delete", Destructive: true, OnConfirm: _ => PurchaseOrders.DeleteAsync(po.PurchaseOrderId, po.RowVersion))) is null) return;
+                Toaster.Success($"{po.PoNumber} deleted");
+                Navigation.NavigateTo("/purchase-orders");
+                return;
+            case DocumentActions.Submit:
+                var auto = po.GrandTotal <= po.ApprovalThreshold;
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Submit purchase order",
+                        auto ? $"The grand total {Fmt.Money(po.GrandTotal)} is at or below the {Fmt.Money(po.ApprovalThreshold)} approval threshold, so {po.PoNumber} is approved automatically."
+                             : $"The grand total {Fmt.Money(po.GrandTotal)} is above the {Fmt.Money(po.ApprovalThreshold)} approval threshold, so {po.PoNumber} waits for an approver.",
+                        ConfirmText: "Submit", OnConfirm: async _ => result = await PurchaseOrders.SubmitAsync(po.PurchaseOrderId, po.RowVersion))) is null) return;
+                toast = result!.Status == PurchaseOrderStatus.Approved ? $"{po.PoNumber} approved automatically" : $"{po.PoNumber} submitted for approval";
+                break;
+            case DocumentActions.Approve:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Approve purchase order",
+                        $"This approves {po.PoNumber} from {po.SupplierName} for {Fmt.Money(po.GrandTotal)} {po.CurrencyCode}. Goods can then be received at {po.WarehouseName}.",
+                        ConfirmText: "Approve", OnConfirm: async _ => result = await PurchaseOrders.ApproveAsync(po.PurchaseOrderId, po.RowVersion))) is null) return;
+                toast = $"{po.PoNumber} approved";
+                break;
+            case DocumentActions.Reject:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Reject purchase order",
+                        $"{po.PoNumber} goes back to Draft for {po.CreatedByName} to correct. The reason is shown on the order.",
+                        ConfirmText: "Reject", Destructive: true, RequireReason: true, ReasonLabel: "Reason for rejection",
+                        OnConfirm: async ctx => result = await PurchaseOrders.RejectAsync(po.PurchaseOrderId, ctx.Reason!, po.RowVersion))) is null) return;
+                toast = $"{po.PoNumber} rejected";
+                break;
+            case DocumentActions.Cancel:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Cancel purchase order",
+                        $"This cancels {po.PoNumber}. No goods can be received against it afterwards.",
+                        ConfirmText: "Cancel order", Destructive: true, RequireReason: true, ReasonLabel: "Reason for cancelling",
+                        OnConfirm: async ctx => result = await PurchaseOrders.CancelAsync(po.PurchaseOrderId, ctx.Reason!, po.RowVersion))) is null) return;
+                toast = $"{po.PoNumber} cancelled";
+                break;
+            case DocumentActions.Close:
+                var open = po.Lines.Where(l => l.QuantityOutstanding > 0).ToList();
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Short-close purchase order",
+                        $"This closes {po.PoNumber} without receiving the rest. Outstanding quantities on {open.Count} line(s) are dropped and no further receipts are possible:\n"
+                        + string.Join("\n", open.Select(l => $"• {Fmt.Qty(l.QuantityOutstanding)} {l.UnitCode} {l.Sku} · {l.ProductName}")),
+                        ConfirmText: "Short-close", RequireReason: true, ReasonLabel: "Reason for closing",
+                        OnConfirm: async ctx => result = await PurchaseOrders.CloseAsync(po.PurchaseOrderId, ctx.Reason!, po.RowVersion))) is null) return;
+                toast = $"{po.PoNumber} closed";
+                break;
+            default:
+                return;
+        }
+        if (result is not null) _po = result;
+        if (toast is not null) Toaster.Success(toast);
+        if (_history is not null) await _history.LoadAsync();
+    }
+
+    private async Task PrintAsync(PurchaseOrderDto po)
+    {
+        _busy = true;
+        try
+        {
+            await OrderUi.DownloadPdfAsync(JS, po.PoNumber, await PurchaseOrders.GetPdfAsync(po.PurchaseOrderId));
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ex);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

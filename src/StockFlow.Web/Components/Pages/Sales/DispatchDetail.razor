@@ -1,0 +1,213 @@
+@page "/dispatches/{Id:int}"
+@attribute [Authorize(Policy = Permissions.SalesOrdersView)]
+@inject ISalesDispatchService Dispatches
+@inject ICurrentUser CurrentUser
+@inject IBusinessClock Clock
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject Toaster Toaster
+
+@* S-38 Dispatch detail: read-only once posted; unit cost only when the server sends it (IM/admin); Print delivery note, Reverse (reason). *@
+<PageTitle>@(_dispatch?.DispatchNumber ?? "Dispatch") · StockFlow</PageTitle>
+<OrderStyles />
+
+@if (_error is not null)
+{
+    <PageHeader Title="Dispatch" Breadcrumbs="Crumbs(null)" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_dispatch is null)
+{
+    <MudSkeleton Height="56px" /><MudSkeleton Height="90px" Class="my-4" /><MudSkeleton Height="220px" />
+}
+else
+{
+    <PageHeader Title="@_dispatch.DispatchNumber" Status="_dispatch.Status" Breadcrumbs="Crumbs(_dispatch.DispatchNumber)">
+        <Actions>
+            <ActionBar Allowed="_dispatch.AllowedActions" Definitions="_actions" Disabled="_busy" Primary="@OrderUi.PrimaryOf(_dispatch.AllowedActions, DocumentActions.Post)"
+                       OnAction="OnActionAsync" />
+        </Actions>
+    </PageHeader>
+
+    @if (_dispatch.Status == PostedDocumentStatus.Reversed)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4">
+            <strong>Reversed by @_dispatch.ReversedByName on @Fmt.Date(_dispatch.ReversedAt, Clock):</strong> <span class="sf-preline">@_dispatch.ReverseReason</span>
+        </MudAlert>
+    }
+
+    <MudPaper Elevation="0" Class="sf-card sf-facts-card mb-4">
+        <div><div class="sf-fact-label">Sales order</div><div class="sf-fact-value"><a class="sf-link" href="@($"/sales-orders/{_dispatch.SalesOrderId}")">@_dispatch.SoNumber</a></div></div>
+        <div><div class="sf-fact-label">Customer</div><div class="sf-fact-value">@_dispatch.CustomerName</div></div>
+        <div><div class="sf-fact-label">Warehouse</div><div class="sf-fact-value">@_dispatch.WarehouseName</div></div>
+        <div><div class="sf-fact-label">Carrier reference</div><div class="sf-fact-value">@(_dispatch.CarrierReference ?? "—")</div></div>
+        <div>
+            <div class="sf-fact-label">@(_dispatch.PostedAt is null ? "Created" : "Dispatched")</div>
+            <div class="sf-fact-value">@(_dispatch.PostedAt is null ? OrderUi.WhoWhen(_dispatch.CreatedByName, _dispatch.CreatedAt, Clock) : OrderUi.WhoWhen(_dispatch.PostedByName, _dispatch.PostedAt, Clock))</div>
+        </div>
+        <div><div class="sf-fact-label">Total quantity</div><div class="sf-fact-value sf-fact-value--big">@Fmt.Qty(_dispatch.TotalQuantity)</div></div>
+    </MudPaper>
+
+    <div class="sf-doc-grid mb-4">
+        <MudPaper Elevation="0" Class="sf-card">
+            <div class="sf-card-head">
+                <h2>Lines</h2>
+                @if (_dispatch.StockPostingId is not null && CurrentUser.HasPermission(Permissions.InventoryView))
+                {
+                    <a class="sf-link" href="@($"/inventory/movements?search={Uri.EscapeDataString(_dispatch.DispatchNumber)}")">View in stock ledger</a>
+                }
+            </div>
+            <div style="overflow-x:auto">
+                <table class="sf-doc-table">
+                    <thead>
+                        <tr>
+                            <th>Product</th><th class="sf-num">Ordered</th><th class="sf-num">Dispatched before</th><th class="sf-num">Dispatched</th>
+                            @if (ShowCost)
+                            {
+                                <th class="sf-num">Unit cost</th><th class="sf-num">Cost value</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in _dispatch.Lines)
+                        {
+                            <tr>
+                                <td class="sf-product-cell"><div class="sf-sku">@l.Sku · @l.ProductName</div><div class="sf-unit">@l.UnitCode</div></td>
+                                <td class="sf-num">@Fmt.Qty(l.QuantityOrdered)</td>
+                                <td class="sf-num">@Fmt.Qty(l.QuantityDispatchedBefore)</td>
+                                <td class="sf-num"><strong>@Fmt.Qty(l.QuantityDispatched)</strong></td>
+                                @if (ShowCost)
+                                {
+                                    <td class="sf-num">@(l.UnitCost is { } c ? Fmt.Price(c) : "—")</td>
+                                    <td class="sf-num">@(l.UnitCost is { } v ? Fmt.Money(v * l.QuantityDispatched) : "—")</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            <td colspan="3">@_dispatch.Lines.Count line(s)</td>
+                            <td class="sf-num">@Fmt.Qty(_dispatch.TotalQuantity)</td>
+                            @if (ShowCost)
+                            {
+                                <td></td>
+                                <td class="sf-num">@Fmt.Money(_dispatch.Lines.Sum(l => (l.UnitCost ?? 0) * l.QuantityDispatched))</td>
+                            }
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        </MudPaper>
+        <MudPaper Elevation="0" Class="sf-card">
+            <div class="sf-card-head"><h2>Ship to</h2></div>
+            <div class="sf-card-body">
+                @if (_dispatch.ShippingAddress.IsEmpty)
+                {
+                    <span class="sf-text-secondary">No shipping address.</span>
+                }
+                else
+                {
+                    <div class="sf-address sf-preline">@OrderUi.Address(_dispatch.ShippingAddress)</div>
+                }
+                @if (_dispatch.Notes is not null)
+                {
+                    <div class="mt-3"><span class="sf-fact-label">Notes</span> <div class="sf-preline">@_dispatch.Notes</div></div>
+                }
+            </div>
+        </MudPaper>
+    </div>
+
+    <MudPaper Elevation="0" Class="sf-card sf-card-body">
+        <h2 class="sf-section-title mb-2">History</h2>
+        <DocumentEvents Events="Events()" />
+        <HistoryTimeline @ref="_history" EntityType="SalesDispatch" EntityId="@_dispatch.SalesDispatchId.ToString()" />
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private readonly IReadOnlyList<ActionDefinition> _actions = OrderUi.PostedDocumentActions("Print delivery note");
+    private SalesDispatchDto? _dispatch;
+    private Exception? _error;
+    private bool _busy;
+    private HistoryTimeline? _history;
+
+    /// <summary>The server decides cost visibility (null unless IM/admin); the page only hides empty columns.</summary>
+    private bool ShowCost => _dispatch!.Lines.Any(l => l.UnitCost is not null);
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_dispatch?.SalesDispatchId != Id) await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _dispatch = await Dispatches.GetAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+            _dispatch = null;
+        }
+    }
+
+    private static List<BreadcrumbItem> Crumbs(string? number) =>
+        [new("Sales", null, true), new("Dispatches", "/dispatches"), new(number ?? "…", null, true)];
+
+    private IReadOnlyList<DocumentEvents.Event> Events() =>
+    [
+        new("Created", _dispatch!.CreatedByName, _dispatch.CreatedAt),
+        new("Posted", _dispatch.PostedByName, _dispatch.PostedAt),
+        new("Reversed", _dispatch.ReversedByName, _dispatch.ReversedAt, _dispatch.ReverseReason),
+    ];
+
+    private string LinesText() => string.Join("\n", _dispatch!.Lines.Select(l => $"• {Fmt.Qty(l.QuantityDispatched)} {l.UnitCode} {l.Sku} · {l.ProductName}"));
+
+    private async Task OnActionAsync(string action)
+    {
+        var d = _dispatch!;
+        SalesDispatchDto? result = null;
+        string? toast = null;
+        switch (action)
+        {
+            case DocumentActions.Edit:
+                Navigation.NavigateTo($"/dispatches/{d.SalesDispatchId}/edit");
+                return;
+            case OrderDocumentActions.Print:
+                _busy = true;
+                try { await OrderUi.DownloadPdfAsync(JS, d.DispatchNumber, await Dispatches.GetPdfAsync(d.SalesDispatchId)); }
+                catch (Exception ex) { Toaster.Error(ex); }
+                finally { _busy = false; }
+                return;
+            case DocumentActions.Delete:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Delete draft dispatch", $"This deletes {d.DispatchNumber}. Nothing has left stock.",
+                        ConfirmText: "Delete", Destructive: true, OnConfirm: _ => Dispatches.DeleteAsync(d.SalesDispatchId, d.RowVersion))) is null) return;
+                Toaster.Success($"{d.DispatchNumber} deleted");
+                Navigation.NavigateTo($"/sales-orders/{d.SalesOrderId}");
+                return;
+            case DocumentActions.Post:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Post dispatch",
+                        $"This removes the quantities below from {d.WarehouseName} and cannot be edited afterwards.\n{LinesText()}", ConfirmText: "Post dispatch",
+                        OnConfirm: async ctx => result = await Dispatches.PostAsync(d.SalesDispatchId, d.RowVersion, ctx.IdempotencyKey))) is null) return;
+                toast = $"{d.DispatchNumber} posted";
+                break;
+            case DocumentActions.Reverse:
+                if (await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Reverse dispatch",
+                        $"This returns the quantities below to {d.WarehouseName}, reserves them again on {d.SoNumber} and reopens the order for dispatch.\n{LinesText()}",
+                        ConfirmText: "Reverse", Destructive: true, RequireReason: true, ReasonLabel: "Reason for reversing",
+                        OnConfirm: async ctx => result = await Dispatches.ReverseAsync(d.SalesDispatchId, ctx.Reason!, d.RowVersion, ctx.IdempotencyKey))) is null) return;
+                toast = $"{d.DispatchNumber} reversed";
+                break;
+            default:
+                return;
+        }
+        if (result is not null) _dispatch = result;
+        if (toast is not null) Toaster.Success(toast);
+        if (_history is not null) await _history.LoadAsync();
+    }
+}

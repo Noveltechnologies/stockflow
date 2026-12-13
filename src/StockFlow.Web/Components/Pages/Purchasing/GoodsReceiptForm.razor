@@ -1,0 +1,274 @@
+@page "/purchase-orders/{PurchaseOrderId:int}/receipts/new"
+@page "/goods-receipts/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.GoodsReceiptsPost)]
+@inject IGoodsReceiptService Receipts
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+@* S-32 Goods receipt form: every open PO line with ordered / received / outstanding and "receive now". *@
+<PageTitle>@Title · StockFlow</PageTitle>
+<OrderStyles />
+<UnsavedChangesGuard Dirty="_dirty" />
+
+<PageHeader Title="@Title" StatusText="@(_receipt is null ? null : "Draft")" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (_receipt is not null && _editable)
+        {
+            <div class="sf-actions-row">
+                <MudButton Variant="Variant.Outlined" Color="Color.Default" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="FillOutstanding" Disabled="_busy">Fill outstanding</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="SaveDraftAsync" Disabled="_busy">Save draft</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="PostAsync" Disabled="_busy">Post</MudButton>
+            </div>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_receipt is null)
+{
+    <MudSkeleton Height="90px" Class="mb-4" /><MudSkeleton Height="240px" />
+}
+else if (!_editable)
+{
+    <EmptyState Title="This goods receipt can't be edited" Message="Only Draft goods receipts can be edited.">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/goods-receipts/{_receipt.GoodsReceiptId}")">Open the goods receipt</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    @if (_saveError is not null)
+    {
+        <ErrorBanner Error="_saveError" OnReload="ReloadAsync" />
+    }
+    <MudPaper Elevation="0" Class="sf-card sf-facts-card mb-4">
+        <div><div class="sf-fact-label">Purchase order</div><div class="sf-fact-value"><a class="sf-link" href="@($"/purchase-orders/{_receipt.PurchaseOrderId}")">@_receipt.PoNumber</a></div></div>
+        <div><div class="sf-fact-label">Supplier</div><div class="sf-fact-value">@_receipt.SupplierName</div></div>
+        <div><div class="sf-fact-label">Warehouse</div><div class="sf-fact-value">@_receipt.WarehouseName</div></div>
+        <div><div class="sf-fact-label">Order status</div><div class="sf-fact-value"><StatusBadge Status="_receipt.PurchaseOrderStatus" /></div></div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card sf-card-body mb-4">
+        <div class="sf-form-fields">
+            <MudTextField T="string" Label="Supplier delivery note" Placeholder="Optional" @bind-Value="_deliveryNote" @bind-Value:after="MarkDirty" MaxLength="50"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("supplierDeliveryNote") is not null)" ErrorText="@Err("supplierDeliveryNote")" />
+            <div class="sf-span-2">
+                <MudTextField T="string" Label="Notes" @bind-Value="_notes" @bind-Value:after="MarkDirty" MaxLength="1000" Lines="2" Sizing="InputSizing.Auto" MaxLines="6"
+                              HelperText="For damaged or rejected goods, which are not received." Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy"
+                              Error="@(Err("notes") is not null)" ErrorText="@Err("notes")" />
+            </div>
+        </div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card">
+        <div class="sf-card-head">
+            <h2>Lines</h2>
+            @if (_receipt.ReceiptTolerancePercent > 0)
+            {
+                <span class="sf-caption sf-text-secondary">Receipt tolerance @Fmt.Percent(_receipt.ReceiptTolerancePercent): up to the maximum shown per line.</span>
+            }
+        </div>
+        <FieldMessage Text="@Err("lines")" />
+        <div style="overflow-x:auto">
+            <table class="sf-doc-table">
+                <thead>
+                    <tr>
+                        <th>Product</th><th class="sf-num">Ordered</th><th class="sf-num">Already received</th><th class="sf-num">Outstanding</th><th class="sf-num">Receive now</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in _lines)
+                    {
+                        var error = Err($"lines[{line.Dto.PurchaseOrderLineId}].quantity");
+                        <tr class="@(error is null ? "" : "sf-row-error")" @key="line.Dto.PurchaseOrderLineId">
+                            <td class="sf-product-cell"><div class="sf-sku">@line.Dto.Sku · @line.Dto.ProductName</div><div class="sf-unit">@line.Dto.UnitCode</div></td>
+                            <td class="sf-num">@Fmt.Qty(line.Dto.QuantityOrdered)</td>
+                            <td class="sf-num">@Fmt.Qty(line.Dto.QuantityReceivedBefore)</td>
+                            <td class="sf-num"><strong>@Fmt.Qty(line.Dto.QuantityOutstanding)</strong></td>
+                            <td class="sf-num sf-input-cell">
+                                <QuantityInput Value="line.Quantity" ValueChanged="@(v => { line.Quantity = v; MarkDirty(); })" AllowZero="true"
+                                               AllowDecimal="line.Dto.AllowsDecimal" Unit="@line.Dto.UnitCode" Disabled="_busy" Label="@($"Receive {line.Dto.Sku}")" />
+                                @if (_receipt.ReceiptTolerancePercent > 0)
+                                {
+                                    <div class="sf-caption sf-text-secondary">Max @Fmt.Qty(line.Dto.MaxReceivableQuantity)</div>
+                                }
+                                <FieldMessage Text="@error" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="4">@_lines.Count(l => (l.Quantity ?? 0) > 0) of @_lines.Count lines with a quantity</td>
+                        <td class="sf-num">@Fmt.Qty(_lines.Sum(l => l.Quantity ?? 0))</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int? PurchaseOrderId { get; set; }
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class Line(GoodsReceiptLineDto dto)
+    {
+        public GoodsReceiptLineDto Dto { get; } = dto;
+        public decimal? Quantity { get; set; } = dto.QuantityReceived;
+    }
+
+    private GoodsReceiptDto? _receipt;
+    private List<Line> _lines = [];
+    private string? _deliveryNote, _notes;
+    private bool _editable = true, _busy, _dirty;
+    private Exception? _loadError, _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private List<BreadcrumbItem> _breadcrumbs = [];
+    private int? _savedId;
+    private byte[]? _rowVersion;
+
+    private string Title => _receipt is { GoodsReceiptId: > 0 } r ? r.GrnNumber : "Receive goods";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            var r = Id is { } id ? await Receipts.GetAsync(id) : await Receipts.GetNewAsync(PurchaseOrderId!.Value);
+            _editable = r.GoodsReceiptId == 0 || r.AllowedActions.Contains(DocumentActions.Edit);
+            _receipt = r;
+            _savedId = r.GoodsReceiptId == 0 ? null : r.GoodsReceiptId;
+            _rowVersion = r.RowVersion;
+            _deliveryNote = r.SupplierDeliveryNote;
+            _notes = r.Notes;
+            _lines = r.Lines.Select(l => new Line(l)).ToList();
+            _breadcrumbs = [new("Purchasing", null, true), new("Purchase orders", "/purchase-orders"), new(r.PoNumber, $"/purchase-orders/{r.PurchaseOrderId}"),
+                new(r.GoodsReceiptId == 0 ? "Receive goods" : r.GrnNumber, null, true)];
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private string? Err(string field) => OrderUi.FieldError(_fieldErrors, field);
+
+    private void MarkDirty() => _dirty = true;
+
+    private void FillOutstanding()
+    {
+        foreach (var l in _lines) l.Quantity = l.Dto.QuantityOutstanding;
+        _dirty = true;
+    }
+
+    private GoodsReceiptSaveRequest Request() => new()
+    {
+        PurchaseOrderId = _receipt!.PurchaseOrderId,
+        SupplierDeliveryNote = _deliveryNote,
+        Notes = _notes,
+        Lines = _lines.Where(l => (l.Quantity ?? 0) != 0).Select(l => new GoodsReceiptLineRequest { PurchaseOrderLineId = l.Dto.PurchaseOrderLineId, Quantity = l.Quantity!.Value }).ToList(),
+        RowVersion = _rowVersion,
+    };
+
+    private bool CheckFormat()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (!_lines.Any(l => (l.Quantity ?? 0) > 0)) errors["lines"] = ["Enter a quantity above 0 on at least one line."];
+        foreach (var l in _lines)
+            if (QuantityInput.ValidateQuantity(l.Quantity, l.Dto.AllowsDecimal, allowZero: true) is { } msg) errors[$"lines[{l.Dto.PurchaseOrderLineId}].quantity"] = [msg];
+        _fieldErrors = errors;
+        _saveError = errors.Count > 0 ? AppException.Validation("form", "Please fix the highlighted fields.") : null;
+        return errors.Count == 0;
+    }
+
+    private async Task<GoodsReceiptDto> SaveOrThrowAsync()
+    {
+        try
+        {
+            var dto = _savedId is { } id ? await Receipts.UpdateAsync(id, Request()) : await Receipts.CreateAsync(Request());
+            _savedId = dto.GoodsReceiptId;
+            _rowVersion = dto.RowVersion;
+            _fieldErrors = new Dictionary<string, string[]>();
+            _saveError = null;
+            return dto;
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+            throw;
+        }
+    }
+
+    private void ShowError(Exception ex)
+    {
+        _fieldErrors = ErrorMessages.FieldErrors(ex);
+        _saveError = ex;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (!CheckFormat()) return;
+        _busy = true;
+        try
+        {
+            var dto = await SaveOrThrowAsync();
+            _dirty = false;
+            Toaster.Success($"{dto.GrnNumber} saved as draft");
+            Navigation.NavigateTo($"/goods-receipts/{dto.GoodsReceiptId}");
+        }
+        catch (Exception)
+        {
+            // Shown in the banner and under the lines.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PostAsync()
+    {
+        if (!CheckFormat()) return;
+        var receiving = _lines.Where(l => (l.Quantity ?? 0) > 0).ToList();
+        var message = $"This adds the quantities below to {_receipt!.WarehouseName} and cannot be edited afterwards.\n"
+                      + string.Join("\n", receiving.Select(l => $"• {Fmt.Qty(l.Quantity)} {l.Dto.UnitCode} {l.Dto.Sku} · {l.Dto.ProductName}"));
+        GoodsReceiptDto? posted = null;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Post goods receipt", message, ConfirmText: "Post receipt",
+            OnConfirm: async ctx =>
+            {
+                var saved = await SaveOrThrowAsync();
+                try
+                {
+                    posted = await Receipts.PostAsync(saved.GoodsReceiptId, saved.RowVersion, ctx.IdempotencyKey);
+                }
+                catch (Exception ex)
+                {
+                    ShowError(ex);
+                    throw;
+                }
+            }));
+        if (confirmed is null || posted is null) return;
+        _dirty = false;
+        Toaster.Success($"{posted.GrnNumber} posted");
+        Navigation.NavigateTo($"/goods-receipts/{posted.GoodsReceiptId}");
+    }
+
+    private void Cancel() => Navigation.NavigateTo(_savedId is { } id && Id is not null ? $"/goods-receipts/{id}" : $"/purchase-orders/{_receipt!.PurchaseOrderId}");
+
+    private async Task ReloadAsync()
+    {
+        _dirty = false;
+        _saveError = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (_savedId is { } id) Id = id;
+        await LoadAsync();
+    }
+}

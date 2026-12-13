@@ -32,6 +32,7 @@ builder.Services.AddMudServices(o =>
 });
 
 builder.Services.AddApplication();
+StockFlow.Web.Mocks.MockServiceCollectionExtensions.AddMockServicesIfMissing(builder.Services, builder.Configuration); // UI-R1 mocks, only where no real service
 builder.Services.AddInfrastructure(builder.Configuration, secureCookies: !plainHttpAllowed);
 builder.Services.AddStockFlowApi();
 builder.Services.AddOpenApi();

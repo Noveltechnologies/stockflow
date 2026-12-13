@@ -30,6 +30,7 @@ public sealed class StockFlowWebFactory : WebApplicationFactory<Program>, IAsync
         builder.UseSetting("Seed:DemoData", "true");
         builder.UseSetting("RateLimiting:SignInPerMinute", "1000");
         builder.UseSetting("RateLimiting:ApiPerUserPerMinute", "10000");
+        builder.UseSetting("StockFlow:UseMockServices", "true"); // UI-R1 sample data for services not built yet (only fills gaps)
 
         builder.ConfigureTestServices(services =>
         {

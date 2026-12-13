@@ -1,0 +1,319 @@
+@page "/reports/{Code}"
+@attribute [Authorize(Policy = Permissions.ReportsView)]
+@using System.Globalization
+@using StockFlow.Application.Lookups
+@using StockFlow.Application.Reports
+@inject IReportService Reports
+@inject IProductLookupService ProductLookup
+@inject IPartnerLookupService PartnerLookup
+@inject NavigationManager Navigation
+@inject ICurrentUser CurrentUser
+@inject IBusinessClock Clock
+@inject IJSRuntime JS
+
+@*
+  S-40 Report viewer: warehouse filter first, date range (business time zone), the report's own filters, Run.
+  Filters live in the URL. The screen shows the first 1,000 rows; Export (Reports.Export) writes the full result
+  (up to 100,000 rows) as CSV or Excel.
+*@
+<PageTitle>@(_definition?.Name ?? Code) · Reports · StockFlow</PageTitle>
+
+<PageHeader Title="@(_definition is null ? Code : $"{_definition.Code} {_definition.Name}")" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (_definition is { Available: true } && CurrentUser.HasPermission(Permissions.ReportsExport))
+        {
+            <MudMenu Label="Export" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Disabled="_exporting">
+                <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Csv)">CSV</MudMenuItem>
+                <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Xlsx)">Excel</MudMenuItem>
+            </MudMenu>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    @if (ErrorMessages.CodeOf(_loadError) == StockFlow.Domain.Common.ErrorCodes.NotFound)
+    {
+        <EmptyState Message="This report isn't available." Icon="@Icons.Material.Outlined.Assessment">
+            <Action><MudButton Variant="Variant.Outlined" Href="/reports">Back to reports</MudButton></Action>
+        </EmptyState>
+    }
+    else
+    {
+        <ErrorBanner Error="_loadError" OnRetry="LoadDefinitionAsync" />
+    }
+}
+else if (_definition is null)
+{
+    <MudSkeleton Height="120px" />
+}
+else if (!_definition.Available)
+{
+    <EmptyState Message="This report is not available yet." Icon="@Icons.Material.Outlined.HourglassEmpty">
+        <Action><MudButton Variant="Variant.Outlined" Href="/reports">Back to reports</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    <p class="sf-text-secondary mb-4">@_definition.Description</p>
+    <MudPaper Class="sf-card pa-4 mb-4" Elevation="0">
+        <div class="sf-report-filters">
+            <div class="sf-report-filter"><WarehouseSelect @bind-Value="_warehouseId" AllowAll="true" /></div>
+            @if (_definition.Dated)
+            {
+                <div class="sf-report-filter sf-report-filter--wide">
+                    <MudDateRangePicker @bind-DateRange="_range" Label="Date range" Variant="Variant.Outlined" Margin="Margin.Dense" DateFormat="d MMM yyyy"
+                                        Culture="Fmt.Culture" Clearable="true" HelperText="@($"Business time zone")" />
+                </div>
+            }
+            @foreach (var f in _definition.Filters)
+            {
+                <div class="sf-report-filter @(f.Kind is ReportFilterKind.Product ? "sf-report-filter--wide" : "")">
+                    @switch (f.Kind)
+                    {
+                        case ReportFilterKind.Product:
+                            <ProductPicker Value="_product" ValueChanged="p => { _product = p; _values[f.Key] = p?.ProductId.ToString(CultureInfo.InvariantCulture); }" Label="@f.Label" WarehouseId="_warehouseId" />
+                            break;
+                        case ReportFilterKind.Supplier:
+                            <PartnerPicker Kind="PartnerKind.Supplier" Value="_partner" ValueChanged="p => { _partner = p; _values[f.Key] = p?.Id.ToString(CultureInfo.InvariantCulture); }" Label="@f.Label" />
+                            break;
+                        case ReportFilterKind.Customer:
+                            <PartnerPicker Kind="PartnerKind.Customer" Value="_partner" ValueChanged="p => { _partner = p; _values[f.Key] = p?.Id.ToString(CultureInfo.InvariantCulture); }" Label="@f.Label" />
+                            break;
+                        case ReportFilterKind.Warehouse when f.Key != "warehouseId":
+                            <WarehouseSelect Value="IntValue(f.Key)" ValueChanged="v => _values[f.Key] = v?.ToString(CultureInfo.InvariantCulture)" Label="@f.Label" AllowAll="true" />
+                            break;
+                        default:
+                            <MudSelect T="string" Value="Value(f)" ValueChanged="v => _values[f.Key] = v" Label="@f.Label" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                       Clearable="@(f.DefaultValue is null)" Dense="true">
+                                @foreach (var o in OptionsFor(f))
+                                {
+                                    <MudSelectItem T="string" Value="o.Value">@o.Label</MudSelectItem>
+                                }
+                            </MudSelect>
+                            break;
+                    }
+                </div>
+            }
+            <div class="sf-report-filter sf-report-run">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="_running" StartIcon="@Icons.Material.Outlined.PlayArrow">Run</MudButton>
+            </div>
+        </div>
+    </MudPaper>
+
+    @if (_runError is not null)
+    {
+        <ErrorBanner Error="_runError" OnRetry="RunAsync" />
+    }
+    else if (_running && _result is null)
+    {
+        <MudSkeleton Height="240px" />
+    }
+    else if (_result is not null)
+    {
+        @if (_result.Truncated)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mb-2">
+                Showing the first @IReportService.ScreenRowLimit.ToString("#,0") of @_result.TotalRowCount.ToString("#,0") rows. Totals cover all rows. Export to see everything.
+            </MudAlert>
+        }
+        else
+        {
+            <div class="sf-caption sf-text-secondary mb-2">@_result.TotalRowCount.ToString("#,0") row@(_result.TotalRowCount == 1 ? "" : "s"). Only the first @IReportService.ScreenRowLimit.ToString("#,0") rows show on screen; export for the full result.</div>
+        }
+        <MudPaper Class="sf-card sf-report-table-wrap" Elevation="0">
+            @if (_result.Rows.Count == 0)
+            {
+                <EmptyState Message="No rows for these filters." />
+            }
+            else
+            {
+                <table class="sf-report-table @(_running ? "sf-report-table--busy" : "")">
+                    <thead>
+                        <tr>
+                            @foreach (var c in _result.Columns)
+                            {
+                                <th class="@(IsNumeric(c) ? "sf-num" : "")">@c.Label</th>
+                            }
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var row in _result.Rows)
+                        {
+                            <tr class="@RowClass(row)">
+                                @for (var i = 0; i < _result.Columns.Count; i++)
+                                {
+                                    var c = _result.Columns[i];
+                                    <td class="@(IsNumeric(c) ? "sf-num" : "")">@Format(c, i < row.Values.Length ? row.Values[i] : null)</td>
+                                }
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </MudPaper>
+    }
+}
+
+@code {
+    [Parameter] public string Code { get; set; } = "";
+
+    private ReportDefinitionDto? _definition;
+    private ReportFilterOptionsDto _options = new(new Dictionary<string, IReadOnlyList<ReportFilterOption>>());
+    private Exception? _loadError, _runError;
+    private ReportResult? _result;
+    private bool _running, _exporting;
+
+    private int? _warehouseId;
+    private DateRange? _range;
+    private Dictionary<string, string?> _values = new(StringComparer.OrdinalIgnoreCase);
+    private ProductLookupDto? _product;
+    private PartnerLookupDto? _partner;
+    private string? _loadedCode;
+
+    private List<BreadcrumbItem> _breadcrumbs = [new("Reports", "/reports")];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedCode == Code) return;
+        _loadedCode = Code;
+        _result = null;
+        await LoadDefinitionAsync();
+    }
+
+    private async Task LoadDefinitionAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _definition = Reports.GetDefinition(Code);
+            if (!_definition.Available) return;
+            _options = await Reports.GetFilterOptionsAsync(Code);
+            await ReadUrlAsync();
+            await RunAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private async Task ReadUrlAsync()
+    {
+        _warehouseId = UrlState.GetInt(Navigation, "warehouseId");
+        var from = UrlState.GetDate(Navigation, "from");
+        var to = UrlState.GetDate(Navigation, "to");
+        if (_definition!.Dated && from is null && to is null)
+        {
+            // Default: this month so far (business dates).
+            var today = Clock.Today;
+            from = new DateOnly(today.Year, today.Month, 1);
+            to = today;
+        }
+        _range = _definition.Dated ? new DateRange(from?.ToDateTime(TimeOnly.MinValue), to?.ToDateTime(TimeOnly.MinValue)) : null;
+        _values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in _definition.Filters)
+            _values[f.Key] = UrlState.Get(Navigation, f.Key) ?? f.DefaultValue;
+        foreach (var f in _definition.Filters)
+        {
+            var id = int.TryParse(_values[f.Key], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : (int?)null;
+            if (id is null) continue;
+            if (f.Kind == ReportFilterKind.Product) _product = await ProductLookup.GetAsync(id.Value);
+            else if (f.Kind == ReportFilterKind.Supplier) _partner = await PartnerLookup.GetSupplierAsync(id.Value);
+            else if (f.Kind == ReportFilterKind.Customer) _partner = await PartnerLookup.GetCustomerAsync(id.Value);
+        }
+    }
+
+    private ReportFilter CurrentFilter() => new()
+    {
+        WarehouseId = _warehouseId,
+        From = _range?.Start is { } s ? DateOnly.FromDateTime(s) : null,
+        To = _range?.End is { } e ? DateOnly.FromDateTime(e) : null,
+        Values = new Dictionary<string, string?>(_values, StringComparer.OrdinalIgnoreCase),
+    };
+
+    private async Task ApplyAsync()
+    {
+        var f = CurrentFilter();
+        var url = new Dictionary<string, object?>
+        {
+            ["warehouseId"] = f.WarehouseId,
+            ["from"] = _definition!.Dated ? f.From : null,
+            ["to"] = _definition.Dated ? f.To : null,
+        };
+        foreach (var def in _definition.Filters) url[def.Key] = _values.GetValueOrDefault(def.Key);
+        UrlState.Set(Navigation, url);
+        await RunAsync();
+    }
+
+    private async Task RunAsync()
+    {
+        _runError = null;
+        _running = true;
+        try
+        {
+            _result = await Reports.RunAsync(Code, CurrentFilter());
+        }
+        catch (Exception ex)
+        {
+            _runError = ex;
+        }
+        finally
+        {
+            _running = false;
+        }
+    }
+
+    private async Task ExportAsync(ExportFormat format)
+    {
+        _exporting = true;
+        try
+        {
+            var file = await Reports.ExportAsync(Code, CurrentFilter(), format);
+            await FileDownload.SaveAsync(JS, file);
+        }
+        catch (Exception ex)
+        {
+            _runError = ex;
+        }
+        finally
+        {
+            _exporting = false;
+        }
+    }
+
+    private string? Value(ReportFilterDefinition f) => _values.GetValueOrDefault(f.Key);
+
+    private int? IntValue(string key) => int.TryParse(_values.GetValueOrDefault(key), NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : null;
+
+    private IReadOnlyList<ReportFilterOption> OptionsFor(ReportFilterDefinition f) =>
+        _options.Options.TryGetValue(f.Key, out var o) ? o : f.Options ?? [];
+
+    private static bool IsNumeric(ReportColumn c) => c.Type is ReportColumnType.Integer or ReportColumnType.Quantity or ReportColumnType.Money
+        or ReportColumnType.Price or ReportColumnType.Percent;
+
+    private static string RowClass(ReportRow row) => row.Kind switch
+    {
+        ReportRowKind.Subtotal => "sf-row-subtotal",
+        ReportRowKind.Total => "sf-row-total",
+        _ => "",
+    };
+
+    private string Format(ReportColumn c, object? value) => value switch
+    {
+        null => "",
+        decimal d => c.Type switch
+        {
+            ReportColumnType.Money => Fmt.Money(d),
+            ReportColumnType.Price => Fmt.Price(d),
+            ReportColumnType.Percent => Fmt.Percent(d),
+            ReportColumnType.Integer => d.ToString("#,0", Fmt.Culture),
+            _ => Fmt.Qty(d),
+        },
+        int i => i.ToString("#,0", Fmt.Culture),
+        DateOnly date => Fmt.Date(date),
+        DateTime dt => c.Type == ReportColumnType.Date ? Fmt.Date(dt, Clock) : Fmt.DateTime(dt, Clock),
+        bool b => b ? "Yes" : "No",
+        _ => value.ToString() ?? "",
+    };
+}

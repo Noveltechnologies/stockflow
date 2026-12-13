@@ -1,0 +1,64 @@
+@page "/reports"
+@attribute [Authorize(Policy = Permissions.ReportsView)]
+@using StockFlow.Application.Reports
+@inject IReportService Reports
+
+@* S-39 Reports catalogue, grouped: Stock (R01–R05), Movements and documents (R06–R11), Control (R12). *@
+<PageTitle>Reports · StockFlow</PageTitle>
+
+<PageHeader Title="Reports" />
+
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="Load" />
+}
+else
+{
+    @foreach (var group in Groups)
+    {
+        var items = _catalog.Where(r => r.Group == group.Group).ToList();
+        if (items.Count == 0) continue;
+        <h2 class="sf-section-title mt-2">@group.Title</h2>
+        <div class="sf-report-cards">
+            @foreach (var r in items)
+            {
+                <a class="sf-report-card @(r.Available ? "" : "sf-report-card--na")" href="/reports/@r.Code">
+                    <div class="sf-report-code">@r.Code</div>
+                    <div class="sf-report-name">@r.Name</div>
+                    <div class="sf-report-desc">@r.Description</div>
+                    @if (!r.Available)
+                    {
+                        <div class="sf-caption sf-report-na">Not available yet</div>
+                    }
+                </a>
+            }
+        </div>
+    }
+}
+
+@code {
+    private static readonly (ReportGroup Group, string Title)[] Groups =
+    [
+        (ReportGroup.Stock, "Stock"),
+        (ReportGroup.MovementsAndDocuments, "Movements and documents"),
+        (ReportGroup.Control, "Control"),
+    ];
+
+    private IReadOnlyList<ReportDefinitionDto> _catalog = [];
+    private Exception? _error;
+
+    protected override void OnInitialized() => Load();
+
+    private void Load()
+    {
+        _error = null;
+        try
+        {
+            _catalog = Reports.GetCatalog();
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+}

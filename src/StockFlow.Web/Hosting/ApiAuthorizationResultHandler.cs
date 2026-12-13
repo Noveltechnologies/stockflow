@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
+using StockFlow.Application.Account;
 using StockFlow.Application.Common;
 using StockFlow.Domain.Common;
 
@@ -16,6 +17,22 @@ public sealed class ApiAuthorizationResultHandler : IAuthorizationMiddlewareResu
 
     public async Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
     {
+        // SEC-03: a System Administrator without MFA is sent to the MFA setup (pages) or told to set it up (API).
+        var mfaRequired = authorizeResult.Forbidden && authorizeResult.AuthorizationFailure?.FailureReasons
+            .Any(r => r.Message == MfaPolicy.FailureReason) == true;
+        if (mfaRequired && !context.Request.Path.StartsWithSegments("/api"))
+        {
+            var returnUrl = context.Request.Path + context.Request.QueryString;
+            context.Response.Redirect($"{MfaPolicy.SetupPath}?returnUrl={Uri.EscapeDataString(returnUrl)}");
+            return;
+        }
+        if (mfaRequired)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(ApiErrorResponse.From(ErrorCodes.Forbidden, MfaPolicy.RequiredMessage, null, context.TraceIdentifier));
+            return;
+        }
+
         if (!context.Request.Path.StartsWithSegments("/api") || authorizeResult.Succeeded)
         {
             await _default.HandleAsync(next, context, policy, authorizeResult);

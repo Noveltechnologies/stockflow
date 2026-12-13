@@ -1,0 +1,241 @@
+@page "/admin/audit"
+@attribute [Authorize(Policy = Permissions.AuditLogView)]
+@using System.Text.Json
+@using StockFlow.Application.Auditing
+@using StockFlow.Application.Reports
+@using StockFlow.Web.Components.Pages.Reports
+@implements IDisposable
+@inject IAuditLogService Audit
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+@inject IJSRuntime JS
+
+@* S-46 Audit log: read-only. Filters in the URL; the default range is the last 7 days. A row opens before/after side by side. *@
+<PageTitle>Audit log · StockFlow</PageTitle>
+
+<PageHeader Title="Audit log" />
+
+<FilterBar SearchPlaceholder="Search summary" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <MudSelect T="string" Value="_userId" ValueChanged="v => SetFilter(UserKey, v)" Label="User" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Clearable="true" Dense="true" Style="width:200px">
+        @foreach (var u in _options.Users)
+        {
+            <MudSelectItem T="string" Value="@u.UserId.ToString()">@u.Name</MudSelectItem>
+        }
+    </MudSelect>
+    <MudSelect T="string" Value="_action" ValueChanged="v => SetFilter(ActionKey, v)" Label="Action" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Clearable="true" Dense="true" Style="width:180px">
+        @foreach (var a in _options.Actions)
+        {
+            <MudSelectItem T="string" Value="@a">@a</MudSelectItem>
+        }
+    </MudSelect>
+    <MudSelect T="string" Value="_entityType" ValueChanged="v => SetFilter(EntityTypeKey, v)" Label="Entity type" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Clearable="true" Dense="true" Style="width:200px">
+        @foreach (var t in _options.EntityTypes)
+        {
+            <MudSelectItem T="string" Value="@t">@t</MudSelectItem>
+        }
+    </MudSelect>
+    <MudTextField T="string" Value="_entityId" ValueChanged="v => SetFilter(EntityIdKey, v)" Label="Record id" Variant="Variant.Outlined" Margin="Margin.Dense"
+                  DebounceInterval="400" Immediate="true" Clearable="true" Style="width:140px" />
+</FilterBar>
+@if (_from is null && _to is null)
+{
+    <div class="sf-caption sf-text-secondary mb-2">Showing the last @IAuditLogService.DefaultDays days. Choose a date range to see older entries.</div>
+}
+
+<SfDataGrid @ref="_grid" T="AuditLogListItemDto" Load="LoadAsync" Search="_search" HasFilters="HasFilters" OnClearFilters="ClearFilters" OnRowClick="OpenAsync">
+    <ExportContent>
+        <MudMenu Label="Export" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Dense="true">
+            <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Csv)">CSV</MudMenuItem>
+            <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Xlsx)">Excel</MudMenuItem>
+        </MudMenu>
+    </ExportContent>
+    <Columns>
+        <PropertyColumn Property="a => a.OccurredAt" Title="Time">
+            <CellTemplate>@Fmt.DateTime(context.Item.OccurredAt, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="a => a.UserName" Title="User" />
+        <PropertyColumn Property="a => a.Action" Title="Action" />
+        <PropertyColumn Property="a => a.EntityType" Title="Entity type" />
+        <PropertyColumn Property="a => a.EntityId" Title="Record" />
+        <PropertyColumn Property="a => a.Summary" Title="Summary" Sortable="false">
+            <CellTemplate>
+                @context.Item.Summary
+                @if (context.Item.HasChanges)
+                {
+                    <MudIcon Icon="@Icons.Material.Outlined.Difference" Size="Size.Small" Class="sf-text-secondary ml-1" Title="Has before/after values" />
+                }
+            </CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="No audit entries in this period." />
+    </EmptyContent>
+</SfDataGrid>
+
+<MudDialog @bind-Visible="_open" Options="_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(_detail is null ? "Audit entry" : $"{_detail.Action} · {_detail.EntityType} {_detail.EntityId}")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (_detail is null)
+        {
+            <MudSkeleton Height="160px" />
+        }
+        else
+        {
+            <div class="sf-audit-facts">
+                <KeyFact Label="Time">@Fmt.DateTime(_detail.OccurredAt, Clock)</KeyFact>
+                <KeyFact Label="User">@_detail.UserName</KeyFact>
+                <KeyFact Label="IP address">@(_detail.IpAddress ?? "—")</KeyFact>
+                <KeyFact Label="Correlation id"><span class="sf-mono">@_detail.CorrelationId</span></KeyFact>
+            </div>
+            <p class="mt-3 mb-3">@_detail.Summary</p>
+            @if (_changes.Count == 0)
+            {
+                <div class="sf-text-secondary">No before/after values for this entry.</div>
+            }
+            else
+            {
+                <table class="sf-diff">
+                    <thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+                    <tbody>
+                        @foreach (var c in _changes)
+                        {
+                            <tr>
+                                <td class="sf-diff-field">@c.Field</td>
+                                <td class="sf-diff-before">@c.Before</td>
+                                <td class="sf-diff-after">@c.After</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => _open = false">Close</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const string UserKey = "userId", ActionKey = "action", EntityTypeKey = "entityType", EntityIdKey = "entityId";
+    private static readonly IReadOnlyList<string> FilterKeys = [UserKey, ActionKey, EntityTypeKey, EntityIdKey];
+    private readonly DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseOnEscapeKey = true };
+
+    private sealed record Change(string Field, string Before, string After);
+
+    private SfDataGrid<AuditLogListItemDto>? _grid;
+    private AuditFilterOptionsDto _options = new([], [], []);
+    private string? _search, _userId, _action, _entityType, _entityId;
+    private DateOnly? _from, _to;
+    private bool _open;
+    private AuditLogDto? _detail;
+    private List<Change> _changes = [];
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(_search) || _userId is not null || _action is not null || _entityType is not null
+                               || !string.IsNullOrWhiteSpace(_entityId) || _from is not null || _to is not null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ReadUrl();
+        Navigation.LocationChanged += OnLocationChanged;
+        _options = await Audit.GetFilterOptionsAsync();
+    }
+
+    private void ReadUrl()
+    {
+        _search = UrlState.Get(Navigation, FilterBar.SearchKey);
+        _userId = UrlState.Get(Navigation, UserKey);
+        _action = UrlState.Get(Navigation, ActionKey);
+        _entityType = UrlState.Get(Navigation, EntityTypeKey);
+        _entityId = UrlState.Get(Navigation, EntityIdKey);
+        _from = UrlState.GetDate(Navigation, FilterBar.FromKey);
+        _to = UrlState.GetDate(Navigation, FilterBar.ToKey);
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var before = (_search, _userId, _action, _entityType, _entityId, _from, _to);
+        ReadUrl();
+        if (before != (_search, _userId, _action, _entityType, _entityId, _from, _to))
+            InvokeAsync(async () => { StateHasChanged(); if (_grid is not null) await _grid.Reload(); });
+    }
+
+    private void SetFilter(string key, string? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = string.IsNullOrWhiteSpace(value) ? null : value, [FilterBar.PageKey] = null });
+
+    private void ClearFilters()
+    {
+        var values = new Dictionary<string, object?> { [FilterBar.SearchKey] = null, [FilterBar.FromKey] = null, [FilterBar.ToKey] = null, [FilterBar.PageKey] = null };
+        foreach (var k in FilterKeys) values[k] = null;
+        UrlState.Set(Navigation, values);
+    }
+
+    private AuditLogFilter Filter => new()
+    {
+        From = _from, To = _to, UserId = Guid.TryParse(_userId, out var u) ? u : null, Action = _action, EntityType = _entityType,
+        EntityId = string.IsNullOrWhiteSpace(_entityId) ? null : _entityId.Trim(),
+    };
+
+    private Task<PagedResult<AuditLogListItemDto>> LoadAsync(PageRequest page, CancellationToken ct) => Audit.ListAsync(Filter, page, ct);
+
+    private async Task OpenAsync(AuditLogListItemDto row)
+    {
+        _detail = null;
+        _changes = [];
+        _open = true;
+        StateHasChanged();
+        _detail = await Audit.GetAsync(row.AuditLogId);
+        _changes = ParseChanges(_detail.ChangesJson);
+    }
+
+    private static List<Change> ParseChanges(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return [];
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return [new("Changes", "", json)];
+            var list = new List<Change>();
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.Object && (TryGet(p.Value, "before", out var b) | TryGet(p.Value, "after", out var a)))
+                    list.Add(new(p.Name, Show(b), Show(a)));
+                else
+                    list.Add(new(p.Name, "", Show(p.Value)));
+            }
+            return list;
+        }
+        catch (JsonException)
+        {
+            return [new("Changes", "", json)];
+        }
+    }
+
+    private static bool TryGet(JsonElement e, string name, out JsonElement value)
+    {
+        foreach (var p in e.EnumerateObject())
+            if (p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) { value = p.Value; return true; }
+        value = default;
+        return false;
+    }
+
+    private static string Show(JsonElement e) => e.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => "—",
+        JsonValueKind.String => e.GetString() is { Length: > 0 } s ? s : "(empty)",
+        JsonValueKind.Array => string.Join(", ", e.EnumerateArray().Select(Show)),
+        _ => e.GetRawText(),
+    };
+
+    private async Task ExportAsync(ExportFormat format)
+    {
+        var file = await Audit.ExportAsync(Filter, format);
+        await FileDownload.SaveAsync(JS, file);
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

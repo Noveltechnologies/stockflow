@@ -1,0 +1,267 @@
+@page "/sales-orders/{SalesOrderId:int}/dispatches/new"
+@page "/dispatches/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.SalesDispatchesPost)]
+@inject ISalesDispatchService Dispatches
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+@* S-37 Dispatch form: lines with reserved quantity remaining and "dispatch now" (at most the reserved remaining). *@
+<PageTitle>@Title · StockFlow</PageTitle>
+<OrderStyles />
+<UnsavedChangesGuard Dirty="_dirty" />
+
+<PageHeader Title="@Title" StatusText="@(_dispatch is null ? null : "Draft")" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (_dispatch is not null && _editable)
+        {
+            <div class="sf-actions-row">
+                <MudButton Variant="Variant.Outlined" Color="Color.Default" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="FillAll" Disabled="_busy">Fill all</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="SaveDraftAsync" Disabled="_busy">Save draft</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="PostAsync" Disabled="_busy">Post</MudButton>
+            </div>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_dispatch is null)
+{
+    <MudSkeleton Height="90px" Class="mb-4" /><MudSkeleton Height="240px" />
+}
+else if (!_editable)
+{
+    <EmptyState Title="This dispatch can't be edited" Message="Only Draft dispatches can be edited.">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/dispatches/{_dispatch.SalesDispatchId}")">Open the dispatch</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    @if (_saveError is not null)
+    {
+        <ErrorBanner Error="_saveError" OnReload="ReloadAsync" />
+    }
+    <MudPaper Elevation="0" Class="sf-card sf-facts-card mb-4">
+        <div><div class="sf-fact-label">Sales order</div><div class="sf-fact-value"><a class="sf-link" href="@($"/sales-orders/{_dispatch.SalesOrderId}")">@_dispatch.SoNumber</a></div></div>
+        <div><div class="sf-fact-label">Customer</div><div class="sf-fact-value">@_dispatch.CustomerName</div></div>
+        <div><div class="sf-fact-label">Warehouse</div><div class="sf-fact-value">@_dispatch.WarehouseName</div></div>
+        <div>
+            <div class="sf-fact-label">Ship to</div>
+            <div class="sf-fact-value sf-preline" style="font-weight:400;font-size:13px">@(_dispatch.ShippingAddress.IsEmpty ? "—" : OrderUi.Address(_dispatch.ShippingAddress))</div>
+        </div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card sf-card-body mb-4">
+        <div class="sf-form-fields">
+            <MudTextField T="string" Label="Carrier reference" Placeholder="Optional" @bind-Value="_carrierReference" @bind-Value:after="MarkDirty" MaxLength="100" Counter="100"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("carrierReference") is not null)" ErrorText="@Err("carrierReference")" />
+            <div class="sf-span-2">
+                <MudTextField T="string" Label="Notes" Placeholder="Optional" @bind-Value="_notes" @bind-Value:after="MarkDirty" MaxLength="1000" Lines="2" Sizing="InputSizing.Auto" MaxLines="6"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("notes") is not null)" ErrorText="@Err("notes")" />
+            </div>
+        </div>
+    </MudPaper>
+
+    <MudPaper Elevation="0" Class="sf-card">
+        <div class="sf-card-head"><h2>Lines</h2></div>
+        <FieldMessage Text="@Err("lines")" />
+        <div style="overflow-x:auto">
+            <table class="sf-doc-table">
+                <thead>
+                    <tr>
+                        <th>Product</th><th class="sf-num">Ordered</th><th class="sf-num">Already dispatched</th><th class="sf-num">Reserved remaining</th><th class="sf-num">Dispatch now</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var line in _lines)
+                    {
+                        var error = Err($"lines[{line.Dto.SalesOrderLineId}].quantity");
+                        <tr class="@(error is null ? "" : "sf-row-error")" @key="line.Dto.SalesOrderLineId">
+                            <td class="sf-product-cell"><div class="sf-sku">@line.Dto.Sku · @line.Dto.ProductName</div><div class="sf-unit">@line.Dto.UnitCode</div></td>
+                            <td class="sf-num">@Fmt.Qty(line.Dto.QuantityOrdered)</td>
+                            <td class="sf-num">@Fmt.Qty(line.Dto.QuantityDispatchedBefore)</td>
+                            <td class="sf-num"><strong>@Fmt.Qty(line.Dto.QuantityReservedRemaining)</strong></td>
+                            <td class="sf-num sf-input-cell">
+                                <QuantityInput Value="line.Quantity" ValueChanged="@(v => { line.Quantity = v; MarkDirty(); })" AllowZero="true"
+                                               AllowDecimal="line.Dto.AllowsDecimal" Unit="@line.Dto.UnitCode" Disabled="_busy" Label="@($"Dispatch {line.Dto.Sku}")" />
+                                <FieldMessage Text="@error" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="4">@_lines.Count(l => (l.Quantity ?? 0) > 0) of @_lines.Count lines with a quantity</td>
+                        <td class="sf-num">@Fmt.Qty(_lines.Sum(l => l.Quantity ?? 0))</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int? SalesOrderId { get; set; }
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class Line(SalesDispatchLineDto dto)
+    {
+        public SalesDispatchLineDto Dto { get; } = dto;
+        public decimal? Quantity { get; set; } = dto.QuantityDispatched;
+    }
+
+    private SalesDispatchDto? _dispatch;
+    private List<Line> _lines = [];
+    private string? _carrierReference, _notes;
+    private bool _editable = true, _busy, _dirty;
+    private Exception? _loadError, _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private List<BreadcrumbItem> _breadcrumbs = [];
+    private int? _savedId;
+    private byte[]? _rowVersion;
+
+    private string Title => _dispatch is { SalesDispatchId: > 0 } d ? d.DispatchNumber : "Dispatch goods";
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            var d = Id is { } id ? await Dispatches.GetAsync(id) : await Dispatches.GetNewAsync(SalesOrderId!.Value);
+            _editable = d.SalesDispatchId == 0 || d.AllowedActions.Contains(DocumentActions.Edit);
+            _dispatch = d;
+            _savedId = d.SalesDispatchId == 0 ? null : d.SalesDispatchId;
+            _rowVersion = d.RowVersion;
+            _carrierReference = d.CarrierReference;
+            _notes = d.Notes;
+            _lines = d.Lines.Select(l => new Line(l)).ToList();
+            _breadcrumbs = [new("Sales", null, true), new("Sales orders", "/sales-orders"), new(d.SoNumber, $"/sales-orders/{d.SalesOrderId}"),
+                new(d.SalesDispatchId == 0 ? "Dispatch goods" : d.DispatchNumber, null, true)];
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private string? Err(string field) => OrderUi.FieldError(_fieldErrors, field);
+
+    private void MarkDirty() => _dirty = true;
+
+    private void FillAll()
+    {
+        foreach (var l in _lines) l.Quantity = l.Dto.QuantityReservedRemaining;
+        _dirty = true;
+    }
+
+    private SalesDispatchSaveRequest Request() => new()
+    {
+        SalesOrderId = _dispatch!.SalesOrderId,
+        CarrierReference = _carrierReference,
+        Notes = _notes,
+        Lines = _lines.Where(l => (l.Quantity ?? 0) != 0).Select(l => new SalesDispatchLineRequest { SalesOrderLineId = l.Dto.SalesOrderLineId, Quantity = l.Quantity!.Value }).ToList(),
+        RowVersion = _rowVersion,
+    };
+
+    private bool CheckFormat()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (!_lines.Any(l => (l.Quantity ?? 0) > 0)) errors["lines"] = ["Enter a quantity above 0 on at least one line."];
+        foreach (var l in _lines)
+            if (QuantityInput.ValidateQuantity(l.Quantity, l.Dto.AllowsDecimal, allowZero: true) is { } msg) errors[$"lines[{l.Dto.SalesOrderLineId}].quantity"] = [msg];
+        if (_carrierReference?.Length > 100) errors["carrierReference"] = ["Use at most 100 characters."];
+        _fieldErrors = errors;
+        _saveError = errors.Count > 0 ? AppException.Validation("form", "Please fix the highlighted fields.") : null;
+        return errors.Count == 0;
+    }
+
+    private async Task<SalesDispatchDto> SaveOrThrowAsync()
+    {
+        try
+        {
+            var dto = _savedId is { } id ? await Dispatches.UpdateAsync(id, Request()) : await Dispatches.CreateAsync(Request());
+            _savedId = dto.SalesDispatchId;
+            _rowVersion = dto.RowVersion;
+            _fieldErrors = new Dictionary<string, string[]>();
+            _saveError = null;
+            return dto;
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+            throw;
+        }
+    }
+
+    private void ShowError(Exception ex)
+    {
+        _fieldErrors = ErrorMessages.FieldErrors(ex);
+        _saveError = ex;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (!CheckFormat()) return;
+        _busy = true;
+        try
+        {
+            var dto = await SaveOrThrowAsync();
+            _dirty = false;
+            Toaster.Success($"{dto.DispatchNumber} saved as draft");
+            Navigation.NavigateTo($"/dispatches/{dto.SalesDispatchId}");
+        }
+        catch (Exception)
+        {
+            // Shown in the banner and under the lines.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PostAsync()
+    {
+        if (!CheckFormat()) return;
+        var sending = _lines.Where(l => (l.Quantity ?? 0) > 0).ToList();
+        var message = $"This removes the quantities below from {_dispatch!.WarehouseName} and cannot be edited afterwards.\n"
+                      + string.Join("\n", sending.Select(l => $"• {Fmt.Qty(l.Quantity)} {l.Dto.UnitCode} {l.Dto.Sku} · {l.Dto.ProductName}"));
+        SalesDispatchDto? posted = null;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Post dispatch", message, ConfirmText: "Post dispatch",
+            OnConfirm: async ctx =>
+            {
+                var saved = await SaveOrThrowAsync();
+                try
+                {
+                    posted = await Dispatches.PostAsync(saved.SalesDispatchId, saved.RowVersion, ctx.IdempotencyKey);
+                }
+                catch (Exception ex)
+                {
+                    ShowError(ex);
+                    throw;
+                }
+            }));
+        if (confirmed is null || posted is null) return;
+        _dirty = false;
+        Toaster.Success($"{posted.DispatchNumber} posted");
+        Navigation.NavigateTo($"/dispatches/{posted.SalesDispatchId}");
+    }
+
+    private void Cancel() => Navigation.NavigateTo(_savedId is { } id && Id is not null ? $"/dispatches/{id}" : $"/sales-orders/{_dispatch!.SalesOrderId}");
+
+    private async Task ReloadAsync()
+    {
+        _dirty = false;
+        _saveError = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (_savedId is { } id) Id = id;
+        await LoadAsync();
+    }
+}

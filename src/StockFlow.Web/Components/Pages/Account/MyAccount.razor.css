@@ -1,0 +1,5 @@
+.sf-policy { list-style: none; margin: 0 0 16px; padding: 0; font-size: 13px; color: var(--sf-text-secondary); }
+.sf-policy li { padding-left: 22px; position: relative; line-height: 22px; }
+.sf-policy li::before { content: "○"; position: absolute; left: 4px; }
+.sf-policy li.sf-ok { color: #176C3B; }
+.sf-policy li.sf-ok::before { content: "✓"; }

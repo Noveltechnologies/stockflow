@@ -1,0 +1,12 @@
+.sf-report-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.sf-report-filter { width: 220px; }
+.sf-report-filter--wide { width: 320px; }
+.sf-report-run { width: auto; padding-top: 6px; }
+.sf-report-table-wrap { overflow: auto; max-height: calc(100vh - 360px); }
+.sf-report-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sf-report-table th { position: sticky; top: 0; background: #F7F8FA; text-align: left; font-weight: 600; color: var(--sf-text-secondary); padding: 8px 10px; white-space: nowrap; z-index: 1; }
+.sf-report-table td { padding: 6px 10px; border-top: 1px solid var(--sf-border); white-space: nowrap; }
+.sf-report-table .sf-num { text-align: right; font-variant-numeric: tabular-nums; }
+.sf-report-table--busy { opacity: .5; }
+.sf-row-subtotal td { background: #F5F7FA; font-weight: 600; }
+.sf-row-total td { background: #EAEFF7; font-weight: 700; border-top: 2px solid var(--sf-border); }

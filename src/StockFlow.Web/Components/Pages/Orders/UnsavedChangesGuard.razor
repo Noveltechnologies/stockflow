@@ -1,0 +1,15 @@
+@inject IDialogService Dialogs
+@* Form pattern 2: leaving with unsaved changes asks first (in-app navigation) / the browser asks (reload, close). *@
+<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="OnBeforeNavigation" />
+
+@code {
+    [Parameter] public bool Dirty { get; set; }
+
+    private async Task OnBeforeNavigation(LocationChangingContext context)
+    {
+        if (!Dirty) return;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Discard changes?",
+            "You have unsaved changes on this page. Leave and discard them?", ConfirmText: "Discard changes", Destructive: true));
+        if (confirmed is null) context.PreventNavigation();
+    }
+}

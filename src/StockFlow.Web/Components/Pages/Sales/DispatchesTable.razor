@@ -1,0 +1,24 @@
+@inject IBusinessClock Clock
+@* Dispatches of a sales order (S-36 Dispatches tab). *@
+<table class="sf-doc-table">
+    <thead>
+        <tr><th>Dispatch</th><th>Date</th><th>Lines</th><th>Carrier reference</th><th>Status</th><th>Dispatched by</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var d in Dispatches)
+        {
+            <tr>
+                <td><a class="sf-link" href="@($"/dispatches/{d.SalesDispatchId}")">@d.DispatchNumber</a></td>
+                <td>@Fmt.Date(d.Date, Clock)</td>
+                <td>@d.LinesSummary</td>
+                <td>@(d.CarrierReference ?? "—")</td>
+                <td><StatusBadge Status="d.Status" /></td>
+                <td>@d.DispatchedByName</td>
+            </tr>
+        }
+    </tbody>
+</table>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<SalesDispatchSummaryDto> Dispatches { get; set; } = [];
+}

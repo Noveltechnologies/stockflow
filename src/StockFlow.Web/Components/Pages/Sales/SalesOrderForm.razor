@@ -1,0 +1,451 @@
+@page "/sales-orders/new"
+@page "/sales-orders/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.SalesOrdersCreate)]
+@inject ISalesOrderService SalesOrders
+@inject IPartnerLookupService Partners
+@inject IProductLookupService Products
+@inject ISettingsServiceAccessor Settings
+@inject ICurrentUser CurrentUser
+@inject IBusinessClock Clock
+@inject IDialogService Dialogs
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+@* S-35 Sales order form (mockup "SO form"): customer, warehouse, lines with Available, Ship to card, Confirm and reserve. *@
+<PageTitle>@Title · StockFlow</PageTitle>
+<OrderStyles />
+<UnsavedChangesGuard Dirty="_dirty" />
+
+<PageHeader Title="@Title" StatusText="@(_loaded ? "Draft" : null)" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (_loaded && _editable)
+        {
+            <div class="sf-actions-row">
+                <MudButton Variant="Variant.Outlined" Color="Color.Default" OnClick="Cancel" Disabled="_busy">Cancel</MudButton>
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="SaveDraftAsync" Disabled="_busy">Save draft</MudButton>
+                @if (_canConfirm)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmAsync" Disabled="_busy">Confirm and reserve</MudButton>
+                }
+            </div>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (!_loaded)
+{
+    <MudSkeleton Height="120px" Class="mb-4" /><MudSkeleton Height="240px" />
+}
+else if (!_editable)
+{
+    <EmptyState Title="This sales order can't be edited" Message="Only Draft sales orders can be edited.">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/sales-orders/{Id}")">Open the sales order</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    @if (ShortLines.Count > 0)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4">
+            <strong>@(ShortLines.Count == 1 ? "1 line is" : $"{ShortLines.Count} lines are") short at @WarehouseName.</strong>
+            You can save the draft, but confirming reserves every line or none, so it will fail until stock covers @string.Join(", ", ShortLines.Select(l => l.Product!.Sku)).
+        </MudAlert>
+    }
+    @if (_saveError is not null)
+    {
+        <ErrorBanner Error="_saveError" OnReload="ReloadAsync" />
+    }
+
+    <div class="sf-doc-grid">
+        <div class="sf-doc-main">
+            <MudPaper Elevation="0" Class="sf-card sf-card-body">
+                <div class="sf-form-fields">
+                    <div>
+                        <PartnerPicker Kind="PartnerKind.Customer" Value="_customer" ValueChanged="OnCustomerChanged" Required="true" Disabled="_busy" />
+                        <FieldMessage Text="@Err("customerId")" />
+                    </div>
+                    <div>
+                        <WarehouseSelect Label="Dispatch warehouse" Value="_warehouseId" ValueChanged="OnWarehouseChanged" Required="true" Disabled="_busy" />
+                        <FieldMessage Text="@Err("warehouseId")" />
+                    </div>
+                    <MudTextField T="string" Label="Customer reference" @bind-Value="_customerReference" @bind-Value:after="Changed" MaxLength="50"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("customerReference") is not null)" ErrorText="@Err("customerReference")" />
+                    <MudDatePicker Label="Order date" Date="_orderDate" DateChanged="@(d => { _orderDate = d; Changed(); })" DateFormat="d MMM yyyy" Culture="Fmt.Culture"
+                                   Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("orderDate") is not null)" ErrorText="@Err("orderDate")" />
+                    <MudDatePicker Label="Requested date" Date="_requestedDate" DateChanged="@(d => { _requestedDate = d; Changed(); })" DateFormat="d MMM yyyy" Culture="Fmt.Culture"
+                                   MinDate="_orderDate" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy"
+                                   Error="@(Err("requestedDate") is not null)" ErrorText="@Err("requestedDate")" />
+                    <MudTextField T="string" Label="Notes" Placeholder="Optional" @bind-Value="_notes" @bind-Value:after="Changed" MaxLength="1000" Sizing="InputSizing.Auto" Lines="1" MaxLines="5"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="_busy" Error="@(Err("notes") is not null)" ErrorText="@Err("notes")" />
+                </div>
+            </MudPaper>
+
+            <MudPaper Elevation="0" Class="sf-card">
+                <div class="sf-card-head"><h2>Lines</h2></div>
+                <div class="sf-card-body">
+                    <FieldMessage Text="@Err("lines")" />
+                    <LineItemsEditor Items="_lines" OnChanged="OnLinesChanged" WarehouseId="_warehouseId" ShowAvailable="_showAvailable" PriceSource="LinePriceSource.Sales"
+                                     DefaultTaxRatePercent="_defaultTax" Disabled="_busy" />
+                </div>
+            </MudPaper>
+        </div>
+
+        <div class="sf-doc-side">
+            <MudPaper Elevation="0" Class="sf-card sf-card-body">
+                <h2 class="sf-section-title mb-2">Totals</h2>
+                <TotalsPanel Totals="_totals" Currency="@_currency" IsPreview="true" />
+            </MudPaper>
+            <MudPaper Elevation="0" Class="sf-card">
+                <div class="sf-card-head">
+                    <h2>Ship to</h2>
+                    <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="@(() => _editAddress = !_editAddress)" Disabled="_busy">
+                        @(_editAddress ? "Done" : "Edit")
+                    </MudButton>
+                </div>
+                <div class="sf-card-body">
+                    @if (_editAddress)
+                    {
+                        <div class="d-flex flex-column gap-2">
+                            <MudTextField T="string" Label="Address line 1" @bind-Value="_address.Line1" @bind-Value:after="Changed" MaxLength="200" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField T="string" Label="Address line 2" @bind-Value="_address.Line2" @bind-Value:after="Changed" MaxLength="200" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField T="string" Label="City" @bind-Value="_address.City" @bind-Value:after="Changed" MaxLength="100" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField T="string" Label="Region" @bind-Value="_address.Region" @bind-Value:after="Changed" MaxLength="100" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField T="string" Label="Postal code" @bind-Value="_address.PostalCode" @bind-Value:after="Changed" MaxLength="20" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            <MudTextField T="string" Label="Country" @bind-Value="_address.Country" @bind-Value:after="Changed" MaxLength="100" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                        </div>
+                    }
+                    else if (_address.ToDto().IsEmpty)
+                    {
+                        <div class="sf-text-secondary">@(_customer is null ? "Choose a customer to copy their shipping address." : "No shipping address.")</div>
+                    }
+                    else
+                    {
+                        <div class="sf-address sf-preline">@OrderUi.Address(_address.ToDto())</div>
+                    }
+                    <div class="sf-caption sf-text-secondary mt-2">Copied from the customer; changes here affect this order only.</div>
+                </div>
+            </MudPaper>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class AddressModel
+    {
+        public string? Line1 { get; set; }
+        public string? Line2 { get; set; }
+        public string? City { get; set; }
+        public string? Region { get; set; }
+        public string? PostalCode { get; set; }
+        public string? Country { get; set; }
+
+        public ShippingAddressDto ToDto() => new() { AddressLine1 = Line1, AddressLine2 = Line2, City = City, Region = Region, PostalCode = PostalCode, Country = Country };
+
+        public static AddressModel From(ShippingAddressDto? a) => new()
+        {
+            Line1 = a?.AddressLine1, Line2 = a?.AddressLine2, City = a?.City, Region = a?.Region, PostalCode = a?.PostalCode, Country = a?.Country,
+        };
+
+        public static AddressModel From(CustomerShippingAddressDto? a) => new()
+        {
+            Line1 = a?.AddressLine1, Line2 = a?.AddressLine2, City = a?.City, Region = a?.Region, PostalCode = a?.PostalCode, Country = a?.Country,
+        };
+    }
+
+    private List<BreadcrumbItem> _breadcrumbs = [];
+    private bool _loaded, _editable = true, _busy, _dirty, _canConfirm = true, _editAddress, _showAvailable;
+    private Exception? _loadError, _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+
+    private int? _savedId;
+    private byte[]? _rowVersion;
+    private string? _number;
+    private PartnerLookupDto? _customer;
+    private int? _warehouseId;
+    private string? _warehouseName;
+    private DateTime? _orderDate, _requestedDate;
+    private string? _customerReference, _notes;
+    private AddressModel _address = new();
+    private List<LineItemModel> _lines = [];
+    private StockFlow.Domain.Calculations.DocumentTotals _totals;
+    private decimal _defaultTax;
+    private string? _currency;
+
+    private string Title => _number ?? "New sales order";
+    private string WarehouseName => _warehouseName ?? "the warehouse";
+
+    /// <summary>Display hint only: lines asking for more than the available figure the server returned. Confirm decides (BR-30).</summary>
+    private List<LineItemModel> ShortLines => _showAvailable
+        ? _lines.Where(l => l.Product?.Available is { } a && (l.Quantity ?? 0) > a).ToList()
+        : [];
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        _loaded = false;
+        try
+        {
+            _showAvailable = CurrentUser.HasPermission(Permissions.InventoryView);
+            var settings = await Settings.TryGetAsync();
+            _defaultTax = settings?.DefaultTaxRatePercent ?? 0;
+            _currency = settings?.CurrencyCode;
+            if (Id is { } id)
+            {
+                var so = await SalesOrders.GetAsync(id);
+                _editable = so.AllowedActions.Contains(DocumentActions.Edit);
+                _canConfirm = so.AllowedActions.Contains(DocumentActions.Confirm);
+                _savedId = so.SalesOrderId;
+                _rowVersion = so.RowVersion;
+                _number = so.SoNumber;
+                _customer = new PartnerLookupDto(so.CustomerId, so.CustomerCode, so.CustomerName, null, null, null);
+                _warehouseId = so.WarehouseId;
+                _warehouseName = so.WarehouseName;
+                _orderDate = OrderUi.ToDateTime(so.OrderDate);
+                _requestedDate = OrderUi.ToDateTime(so.RequestedDate);
+                _customerReference = so.CustomerReference;
+                _notes = so.Notes;
+                _currency = so.CurrencyCode;
+                _address = AddressModel.From(so.ShippingAddress);
+                _lines = so.Lines.Select(l => new LineItemModel
+                {
+                    LineId = l.SalesOrderLineId,
+                    Product = OrderUi.ProductRef(l.ProductId, l.Sku, l.ProductName, l.UnitCode, l.AllowsDecimal, l.Available),
+                    Quantity = l.QuantityOrdered,
+                    UnitPrice = l.UnitPrice,
+                    DiscountPercent = l.DiscountPercent,
+                    TaxRatePercent = l.TaxRatePercent,
+                }).ToList();
+                _breadcrumbs = [new("Sales", null, true), new("Sales orders", "/sales-orders"), new(so.SoNumber, $"/sales-orders/{id}"), new("Edit", null, true)];
+            }
+            else
+            {
+                _orderDate = Clock.Today.ToDateTime(TimeOnly.MinValue);
+                _breadcrumbs = [new("Sales", null, true), new("Sales orders", "/sales-orders"), new("New", null, true)];
+            }
+            MarkShortLines();
+            _totals = LineItemsEditor.PreviewTotals(_lines);
+            _loaded = true;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private string? Err(string field) => OrderUi.FieldError(_fieldErrors, field);
+
+    private void Changed()
+    {
+        _dirty = true;
+        _totals = LineItemsEditor.PreviewTotals(_lines);
+    }
+
+    private void OnLinesChanged()
+    {
+        Changed();
+        MarkShortLines();
+    }
+
+    /// <summary>"Only 132 available" under short lines (the amber hint of the mockup).</summary>
+    private void MarkShortLines()
+    {
+        foreach (var l in _lines.Where(l => l.Error?.StartsWith("Only ", StringComparison.Ordinal) == true)) l.Error = null;
+        foreach (var l in ShortLines.Where(l => l.Error is null)) l.Error = $"Only {Fmt.Qty(l.Product!.Available)} available";
+    }
+
+    private async Task OnCustomerChanged(PartnerLookupDto? customer)
+    {
+        var changedCustomer = customer?.Id != _customer?.Id;
+        _customer = customer;
+        Changed();
+        if (!changedCustomer || customer is null) return;
+        try
+        {
+            _address = AddressModel.From(await Partners.GetCustomerShippingAddressAsync(customer.Id));
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ex);
+        }
+    }
+
+    private async Task OnWarehouseChanged(int? warehouseId)
+    {
+        _warehouseId = warehouseId;
+        _warehouseName = null;
+        Changed();
+        if (warehouseId is null || !_showAvailable) return;
+        // Refresh the Available figures for the new warehouse (display only).
+        foreach (var line in _lines.Where(l => l.Product is not null))
+        {
+            try
+            {
+                if (await Products.GetAsync(line.Product!.ProductId, warehouseId) is { } fresh) line.Product = line.Product with { Available = fresh.Available, OnHand = fresh.OnHand };
+            }
+            catch (Exception)
+            {
+                // Keep the old figure; the server checks on confirm.
+            }
+        }
+        MarkShortLines();
+    }
+
+    private (SalesOrderSaveRequest Request, List<LineItemModel> Lines) BuildRequest()
+    {
+        var lines = _lines.Where(l => !l.IsEmpty).ToList();
+        return (new SalesOrderSaveRequest
+        {
+            CustomerId = _customer?.Id,
+            WarehouseId = _warehouseId,
+            OrderDate = OrderUi.ToDateOnly(_orderDate),
+            RequestedDate = OrderUi.ToDateOnly(_requestedDate),
+            CustomerReference = _customerReference,
+            ShippingAddress = _address.ToDto(),
+            Notes = _notes,
+            Lines = lines.Select(l => new SalesOrderLineRequest
+            {
+                SalesOrderLineId = l.LineId,
+                ProductId = l.Product?.ProductId ?? 0,
+                Quantity = l.Quantity ?? 0,
+                UnitPrice = l.UnitPrice ?? 0,
+                DiscountPercent = l.DiscountPercent,
+                TaxRatePercent = l.TaxRatePercent,
+            }).ToList(),
+            RowVersion = _rowVersion,
+        }, lines);
+    }
+
+    private bool CheckFormat()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (_customer is null) errors["customerId"] = ["Choose a customer."];
+        if (_warehouseId is null) errors["warehouseId"] = ["Choose the dispatch warehouse."];
+        var lines = _lines.Where(l => !l.IsEmpty).ToList();
+        if (lines.Count == 0) errors["lines"] = ["Add at least one line."];
+        for (var i = 0; i < lines.Count; i++)
+        {
+            if (lines[i].Product is null) errors[$"lines[{i}].productId"] = ["Choose a product."];
+            else if (QuantityInput.ValidateQuantity(lines[i].Quantity ?? 0, lines[i].Product!.AllowsDecimal) is { } q) errors[$"lines[{i}].quantity"] = [q];
+        }
+        _fieldErrors = errors;
+        OrderUi.ApplyLineErrors(errors, lines);
+        MarkShortLines();
+        _saveError = errors.Count > 0 ? AppException.Validation("form", "Please fix the highlighted fields.") : null;
+        return errors.Count == 0;
+    }
+
+    private async Task<SalesOrderDto> SaveOrThrowAsync()
+    {
+        var (request, lines) = BuildRequest();
+        try
+        {
+            var dto = _savedId is { } id ? await SalesOrders.UpdateAsync(id, request) : await SalesOrders.CreateAsync(request);
+            _savedId = dto.SalesOrderId;
+            _rowVersion = dto.RowVersion;
+            _number = dto.SoNumber;
+            _warehouseName = dto.WarehouseName;
+            for (var i = 0; i < lines.Count && i < dto.Lines.Count; i++)
+            {
+                lines[i].LineId = dto.Lines[i].SalesOrderLineId;
+                if (dto.Lines[i].Available is { } a && lines[i].Product is { } p) lines[i].Product = p with { Available = a };
+            }
+            _fieldErrors = new Dictionary<string, string[]>();
+            OrderUi.ApplyLineErrors(_fieldErrors, lines);
+            MarkShortLines();
+            _saveError = null;
+            return dto;
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex, lines);
+            throw;
+        }
+    }
+
+    private void ShowError(Exception ex, List<LineItemModel> lines)
+    {
+        _fieldErrors = ErrorMessages.FieldErrors(ex);
+        OrderUi.ApplyLineErrors(_fieldErrors, lines);
+        if (OrderUi.ShortLines(ex) is { } shortLines)
+        {
+            // insufficient_stock: highlight exactly the lines the server reported short.
+            foreach (var s in shortLines)
+            {
+                var line = lines.FirstOrDefault(l => l.LineId == s.LineId) ?? lines.FirstOrDefault(l => l.Product?.ProductId == s.ProductId);
+                if (line is null) continue;
+                if (line.Product is { } p) line.Product = p with { Available = s.Available };
+                line.Error = $"Only {Fmt.Qty(s.Available)} available, {Fmt.Qty(s.Requested)} needed";
+            }
+        }
+        _saveError = ex;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        if (!CheckFormat()) return;
+        _busy = true;
+        try
+        {
+            var dto = await SaveOrThrowAsync();
+            _dirty = false;
+            Toaster.Success($"{dto.SoNumber} saved");
+            Navigation.NavigateTo($"/sales-orders/{dto.SalesOrderId}");
+        }
+        catch (Exception)
+        {
+            // Shown in the banner and under the fields.
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (!CheckFormat()) return;
+        SalesOrderDto? result = null;
+        var lines = _lines.Where(l => !l.IsEmpty).ToList();
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Confirm and reserve",
+            $"This reserves stock for every line at {WarehouseName}. If any line is short, nothing is reserved and the order stays a draft.\n"
+            + string.Join("\n", lines.Select(l => $"• {Fmt.Qty(l.Quantity)} {l.Product?.UnitCode} {l.Product?.Sku} · {l.Product?.Name}")),
+            ConfirmText: "Confirm and reserve", OnConfirm: async _ =>
+            {
+                var saved = await SaveOrThrowAsync();
+                try
+                {
+                    result = await SalesOrders.ConfirmAsync(saved.SalesOrderId, saved.RowVersion);
+                }
+                catch (Exception ex)
+                {
+                    ShowError(ex, lines);
+                    throw;
+                }
+            }));
+        if (confirmed is null || result is null) return;
+        _dirty = false;
+        Toaster.Success($"{result.SoNumber} confirmed and stock reserved");
+        Navigation.NavigateTo($"/sales-orders/{result.SalesOrderId}");
+    }
+
+    private void Cancel() => Navigation.NavigateTo(_savedId is { } id && Id is not null ? $"/sales-orders/{id}" : "/sales-orders");
+
+    private async Task ReloadAsync()
+    {
+        _dirty = false;
+        _saveError = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (_savedId is { } id) Id = id;
+        if (Id is not null) await LoadAsync();
+        else Navigation.Refresh(forceReload: true);
+    }
+}

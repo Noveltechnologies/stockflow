@@ -1,0 +1,44 @@
+/* Purchasing and sales screens (S-29..S-38). Tokens come from app.css. */
+.sf-doc-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.sf-doc-grid > .sf-doc-side { display: flex; flex-direction: column; gap: 16px; }
+.sf-doc-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@media (max-width: 1279px) { .sf-doc-grid { grid-template-columns: minmax(0, 1fr); } }
+.sf-form-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+.sf-form-fields .sf-span-2 { grid-column: span 2; }
+.sf-form-fields .sf-span-3 { grid-column: 1 / -1; }
+@media (max-width: 960px) { .sf-form-fields { grid-template-columns: minmax(0, 1fr); } .sf-form-fields .sf-span-2 { grid-column: auto; } }
+.sf-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--sf-border); }
+.sf-card-head h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.sf-card-body { padding: 16px; }
+.sf-facts-card { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px 24px; padding: 16px 20px; }
+.sf-fact-label { font-size: 12px; color: var(--sf-text-secondary, #5B6270); }
+.sf-fact-value { font-size: 15px; font-weight: 500; margin-top: 2px; }
+.sf-fact-value--big { font-size: 18px; font-weight: 600; }
+.sf-doc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sf-doc-table th { text-align: left; font-weight: 600; font-size: 12px; color: var(--sf-text-secondary, #5B6270); padding: 8px 12px; border-bottom: 1px solid var(--sf-border); white-space: nowrap; background: #FAFBFC; }
+.sf-doc-table td { padding: 10px 12px; border-bottom: 1px solid var(--sf-border); vertical-align: top; }
+.sf-doc-table th.sf-num, .sf-doc-table td.sf-num { text-align: right; }
+.sf-doc-table tfoot td { font-weight: 600; border-bottom: none; }
+.sf-doc-table tr.sf-row-short td { background: #FFF6E5; }
+.sf-doc-table tr.sf-row-error td { background: #FDECEC; }
+.sf-doc-table .sf-input-cell { width: 170px; }
+.sf-product-cell .sf-sku { font-weight: 500; }
+.sf-product-cell .sf-unit { font-size: 12px; color: var(--sf-text-secondary, #5B6270); }
+.sf-warning-text { color: #B76E00; font-size: 12px; font-weight: 500; }
+.sf-progress { min-width: 180px; }
+.sf-progress-label { font-size: 13px; margin-bottom: 4px; }
+.sf-progress-label--done { color: #1E8E4E; font-weight: 500; }
+.sf-progress-track { height: 6px; border-radius: 3px; background: #E9ECF0; overflow: hidden; }
+.sf-progress-fill { height: 100%; border-radius: 3px; background: #1F8A70; }
+.sf-progress-fill--done { background: #1E8E4E; }
+.sf-mini-progress { display: inline-flex; align-items: center; gap: 8px; }
+.sf-mini-progress .sf-progress-track { width: 60px; }
+.sf-tabs-bar { margin-bottom: 12px; }
+.sf-link { color: var(--sf-primary, #1F5FD1); text-decoration: none; font-weight: 500; }
+.sf-link:hover { text-decoration: underline; }
+.sf-address { line-height: 1.5; }
+.sf-events { list-style: none; margin: 0 0 16px; padding: 0; }
+.sf-events li { padding: 6px 0; border-bottom: 1px dashed var(--sf-border); }
+.sf-hint-ok { background: #E8F5EE; color: #17643A; border-radius: 8px; padding: 12px 14px; font-size: 13px; }
+.sf-hint-warn { background: #FFF6E5; color: #7A4A00; border-radius: 8px; padding: 12px 14px; font-size: 13px; }
+.sf-actions-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

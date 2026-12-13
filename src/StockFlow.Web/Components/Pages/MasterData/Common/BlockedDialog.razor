@@ -1,0 +1,27 @@
+@using StockFlow.Application.MasterData
+@* "Can't deactivate" (BR-MD-06/07/08): lists every blocking item; nothing to confirm. *@
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">@Title</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Class="mb-3">@Name can't be deactivated while these remain:</MudText>
+        <ul class="md-blockers">
+            @foreach (var b in Blockers)
+            {
+                <li>@b.Detail</li>
+            }
+        </ul>
+        <MudText Typo="Typo.body2" Class="sf-text-secondary mt-3">Move or post out the stock and finish or cancel the open documents first.</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => Dialog.Close()">OK</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public string Title { get; set; } = "Can't deactivate";
+    [Parameter] public string Name { get; set; } = "";
+    [Parameter] public IReadOnlyList<DeactivationBlocker> Blockers { get; set; } = [];
+}

@@ -1,0 +1,22 @@
+@using StockFlow.Application.MasterData.Partners
+@* PO / SO tab on the supplier and customer detail pages (S-16 / S-18). *@
+<MdGrid T="PartnerOrderListItemDto" Load="Load" Noun="orders" UrlPrefix="o" OnRowClick="@(o => Navigation.NavigateTo(o.Url))">
+    <Columns>
+        <PropertyColumn Property="x => x.Number" Title="Number" />
+        <PropertyColumn Property="x => x.OrderDate" Title="Order date"><CellTemplate>@Fmt.Date(context.Item.OrderDate)</CellTemplate></PropertyColumn>
+        <PropertyColumn Property="x => x.DueDate" Title="@DueTitle"><CellTemplate>@Fmt.Date(context.Item.DueDate)</CellTemplate></PropertyColumn>
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.Status" Title="Status"><CellTemplate><StatusBadge Text="@context.Item.Status" /></CellTemplate></PropertyColumn>
+        <PropertyColumn Property="x => x.GrandTotal" Title="Total" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Money(context.Item.GrandTotal)</CellTemplate></PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="@EmptyMessage" Icon="@Icons.Material.Outlined.ReceiptLong" />
+    </EmptyContent>
+</MdGrid>
+
+@code {
+    [Inject] private NavigationManager Navigation { get; set; } = default!;
+    [Parameter, EditorRequired] public Func<PageRequest, CancellationToken, Task<PagedResult<PartnerOrderListItemDto>>> Load { get; set; } = default!;
+    [Parameter] public string DueTitle { get; set; } = "Expected";
+    [Parameter] public string EmptyMessage { get; set; } = "No orders in your warehouses yet.";
+}

@@ -1,0 +1,135 @@
+@page "/units"
+@page "/units-of-measure"
+@attribute [Authorize(Policy = Permissions.MasterDataView)]
+@using StockFlow.Application.MasterData.Units
+@implements IDisposable
+@inject IUnitOfMeasureService Units
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+
+<PageTitle>Units of measure · StockFlow</PageTitle>
+<MdStyles />
+
+<PageHeader Title="Units of measure" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        <ExportMenu Export="f => Units.ExportAsync(Filter, _search, f)" />
+        @if (CanManage)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => OpenDialogAsync(null)">Add unit</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<FilterBar SearchPlaceholder="Search code or name" ExtraKeys="@(["status"])">
+    <MudSelect T="ActiveFilter" Value="_status" ValueChanged="OnStatusChanged" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Dense="true" Class="md-filter-select-narrow" aria-label="Status">
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.All">All statuses</MudSelectItem>
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.Active">Active</MudSelectItem>
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.Inactive">Inactive</MudSelectItem>
+    </MudSelect>
+</FilterBar>
+
+<MdGrid @ref="_grid" T="UnitOfMeasureListItemDto" Load="LoadAsync" Search="@_search" Noun="units"
+        HasFilters="@(_search is not null || _status != ActiveFilter.All)" OnClearFilters="ClearFilters">
+    <Columns>
+        <PropertyColumn Property="x => x.Code" Title="Code" />
+        <PropertyColumn Property="x => x.Name" Title="Name" />
+        <PropertyColumn Property="x => x.AllowsDecimal" Title="Decimals allowed">
+            <CellTemplate>@(context.Item.AllowsDecimal ? "Yes" : "No")</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.ProductCount" Title="Products" CellClass="sf-num" HeaderClass="sf-num" />
+        <PropertyColumn Property="x => x.IsActive" Title="Status">
+            <CellTemplate><StatusBadge Text="@context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+        @if (CanManage)
+        {
+            <TemplateColumn Title="" Sortable="false" CellClass="sf-num">
+                <CellTemplate>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => OpenDialogAsync(context.Item)">Edit</MudButton>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="@(context.Item.IsActive ? Color.Error : Color.Primary)" OnClick="() => ToggleAsync(context.Item)">
+                        @(context.Item.IsActive ? "Deactivate" : "Activate")
+                    </MudButton>
+                </CellTemplate>
+            </TemplateColumn>
+        }
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="Units say how a product is counted, e.g. PCS or KG. Add one or import a CSV file.">
+            <Action>
+                @if (CanManage)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => OpenDialogAsync(null)">Add unit</MudButton>
+                }
+            </Action>
+        </EmptyState>
+    </EmptyContent>
+</MdGrid>
+
+@code {
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Catalog", null, disabled: true), new("Units of measure", "/units")];
+    private MdGrid<UnitOfMeasureListItemDto>? _grid;
+    private string? _search;
+    private ActiveFilter _status = ActiveFilter.All;
+    private string _key = "";
+
+    private bool CanManage => CurrentUser.HasPermission(Permissions.ProductsManage);
+    private UnitOfMeasureFilter Filter => new() { Status = _status };
+
+    protected override void OnInitialized()
+    {
+        ReadUrl();
+        _key = $"{_search}|{_status}";
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void ReadUrl()
+    {
+        _search = UrlState.Get(Navigation, FilterBar.SearchKey) is { Length: > 0 } s ? s : null;
+        _status = Enum.TryParse<ActiveFilter>(UrlState.Get(Navigation, "status"), true, out var st) ? st : ActiveFilter.All;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        ReadUrl();
+        var key = $"{_search}|{_status}";
+        if (key == _key) return;
+        _key = key;
+        _ = InvokeAsync(async () => { StateHasChanged(); if (_grid is not null) await _grid.ResetAndReload(); });
+    }
+
+    private Task<PagedResult<UnitOfMeasureListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) => Units.ListAsync(Filter, request, ct);
+
+    private void OnStatusChanged(ActiveFilter value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = value == ActiveFilter.All ? null : value.ToString().ToLowerInvariant(), [FilterBar.PageKey] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [FilterBar.SearchKey] = null, ["status"] = null, [FilterBar.PageKey] = null });
+
+    private async Task OpenDialogAsync(UnitOfMeasureListItemDto? unit)
+    {
+        var parameters = new DialogParameters<UnitDialog> { { d => d.Unit, unit } };
+        var reference = await Dialogs.ShowAsync<UnitDialog>(unit is null ? "Add unit" : "Edit unit", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
+        var result = await reference.Result;
+        if (result is { Canceled: false, Data: UnitOfMeasureDto saved })
+        {
+            Toaster.Success(unit is null ? $"Unit {saved.Code} added" : $"Unit {saved.Code} saved");
+            if (_grid is not null) await _grid.Reload();
+        }
+    }
+
+    private async Task ToggleAsync(UnitOfMeasureListItemDto unit)
+    {
+        var changed = await ActivationFlow.ToggleAsync(Dialogs, unit.IsActive, $"Unit {unit.Code}",
+            () => Units.CheckDeactivationAsync(unit.UnitOfMeasureId),
+            () => Units.DeactivateAsync(unit.UnitOfMeasureId, unit.RowVersion),
+            () => Units.ActivateAsync(unit.UnitOfMeasureId, unit.RowVersion));
+        if (!changed) return;
+        Toaster.Success($"Unit {unit.Code} {(unit.IsActive ? "deactivated" : "activated")}");
+        if (_grid is not null) await _grid.Reload();
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

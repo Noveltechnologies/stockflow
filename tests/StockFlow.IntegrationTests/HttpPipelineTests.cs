@@ -109,7 +109,11 @@ public class HttpPipelineTests(StockFlowWebFactory factory)
     {
         var body = await (await factory.ClientFor(user).GetAsync("/api/v1/test-probe/warehouses")).JsonAsync();
 
-        Assert.Equal(expected, body.GetProperty("data").EnumerateArray().Select(e => e.GetString()));
+        var codes = body.GetProperty("data").EnumerateArray().Select(e => e.GetString()).ToList();
+        if (user == Users.Inventory)
+            Assert.Superset(expected.ToHashSet(), codes.ToHashSet()); // all warehouses: other tests may add more
+        else
+            Assert.Equal(expected, codes);
     }
 
     [Theory]

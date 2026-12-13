@@ -54,7 +54,8 @@ public sealed class SignInService(
         if (user is null || !user.IsActive)
             return new SignInResult(SignInOutcome.Failed, ISignInService.CodeStepExpiredMessage);
 
-        var normalized = (code ?? "").Replace(" ", "").Replace("-", "").Trim();
+        // Recovery codes are stored as "xxxxx-xxxxx": keep the dash; authenticator codes may be typed "123 456".
+        var normalized = isRecoveryCode ? (code ?? "").Replace(" ", "").Trim() : (code ?? "").Replace(" ", "").Replace("-", "").Trim();
         var result = isRecoveryCode
             ? await signInManager.TwoFactorRecoveryCodeSignInAsync(normalized)
             : await signInManager.TwoFactorAuthenticatorSignInAsync(normalized, isPersistent: false, rememberClient: false);

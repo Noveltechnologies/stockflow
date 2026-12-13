@@ -45,14 +45,16 @@ public sealed class AuditLogService(IStockFlowDbContext db, IAuthorizationGuard 
     public async Task<PagedResult<AuditLogListItemDto>> ListAsync(AuditLogFilter filter, PageRequest page, CancellationToken cancellationToken = default)
     {
         guard.Require(Permissions.AuditLogView);
-        var query = Filtered(filter, page.SearchTerm)
-            .Select(a => new AuditLogListItemDto(a.AuditLogId, a.OccurredAt, a.UserId, a.UserName, a.Action, a.EntityType, a.EntityId, a.Summary,
-                a.ChangesJson != null));
+        var query = Filtered(filter, page.SearchTerm);
         var total = await query.CountAsync(cancellationToken);
+        // Sort on the entity (same property names as the DTO), then project: EF can't order by a constructor projection.
         var sorted = string.IsNullOrWhiteSpace(page.Sort)
             ? query.OrderByDescending(a => a.OccurredAt).ThenByDescending(a => a.AuditLogId)
             : query.ApplySort(page.Sort);
-        var items = await sorted.Skip(page.Skip).Take(page.SafePageSize).ToListAsync(cancellationToken);
+        var items = await sorted.Skip(page.Skip).Take(page.SafePageSize)
+            .Select(a => new AuditLogListItemDto(a.AuditLogId, a.OccurredAt, a.UserId, a.UserName, a.Action, a.EntityType, a.EntityId, a.Summary,
+                a.ChangesJson != null))
+            .ToListAsync(cancellationToken);
         return new PagedResult<AuditLogListItemDto>(items, page.SafePage, page.SafePageSize, total);
     }
 

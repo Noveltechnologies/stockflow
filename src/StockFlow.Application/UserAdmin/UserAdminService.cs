@@ -79,6 +79,8 @@ public sealed class UserAdminService(
 {
     private const string EntityType = "ApplicationUser";
 
+    private static readonly HashSet<string> UserSortFields = new(["fullName", "email", "isActive", "lastSignInAt"], StringComparer.OrdinalIgnoreCase);
+
     private sealed record Row(Guid Id, string FullName, string Email, bool IsActive, DateTime? LastSignInAt);
 
     public async Task<PagedResult<UserListItemDto>> ListAsync(UserFilter filter, PageRequest page, CancellationToken cancellationToken = default)
@@ -90,8 +92,13 @@ public sealed class UserAdminService(
         if (string.Equals(filter.Status, "active", StringComparison.OrdinalIgnoreCase)) query = query.Where(u => u.IsActive);
         else if (string.Equals(filter.Status, "inactive", StringComparison.OrdinalIgnoreCase)) query = query.Where(u => !u.IsActive);
 
-        var rows = await query.Select(u => new Row(u.Id, u.FullName, u.Email!, u.IsActive, u.LastSignInAt))
-            .ToPagedResultAsync(page, "fullName", cancellationToken);
+        // Sort on the entity (FullName, Email, IsActive, LastSignInAt), then project: EF can't order by a constructor projection.
+        if (page.Sort is { Length: > 0 } sort && !UserSortFields.Contains(sort.TrimStart('-', '+')))
+            throw AppException.Validation("sort", $"Can't sort by '{sort.TrimStart('-', '+')}'.");
+        var total = await query.CountAsync(cancellationToken);
+        var pageRows = await query.ApplySort(page.Sort, "fullName").Skip(page.Skip).Take(page.SafePageSize)
+            .Select(u => new Row(u.Id, u.FullName, u.Email!, u.IsActive, u.LastSignInAt)).ToListAsync(cancellationToken);
+        var rows = new PagedResult<Row>(pageRows, page.SafePage, page.SafePageSize, total);
         var ids = rows.Items.Select(r => r.Id).ToList();
         var roles = await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where ids.Contains(ur.UserId) select new { ur.UserId, r.Name })
             .ToListAsync(cancellationToken);
@@ -338,6 +345,7 @@ public sealed class UserAdminService(
         else if (roles.Count != ids.Count) v.Add("roleIds", "One of the roles doesn't exist.");
         var scoped = roles.Any(r => !Security.Roles.AllWarehouseRoles.Contains(r));
         var wids = scoped ? (warehouseIds ?? []).Distinct().ToList() : [];
+        if (scoped && wids.Count == 0) v.Add("warehouseIds", "Choose at least one warehouse for this role.");
         if (validateWarehouses && wids.Count > 0)
         {
             var known = await db.Warehouses.AsNoTracking().Where(w => wids.Contains(w.WarehouseId)).Select(w => new { w.WarehouseId, w.IsActive }).ToListAsync(ct);

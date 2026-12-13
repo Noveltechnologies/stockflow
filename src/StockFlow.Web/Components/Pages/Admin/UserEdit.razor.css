@@ -1,0 +1,4 @@
+.sf-user-form { max-width: 720px; }
+.sf-field-label { font-size: 13px; font-weight: 500; color: var(--sf-text-secondary); margin-bottom: 4px; }
+.sf-role-list { display: flex; flex-direction: column; }
+.sf-role-name { font-weight: 500; }

@@ -16,7 +16,10 @@ using StockFlow.Domain.Common;
 using StockFlow.Infrastructure.Email;
 using StockFlow.Infrastructure.Identity;
 using StockFlow.Infrastructure.Persistence;
+using StockFlow.Infrastructure.Notifications;
 using StockFlow.Infrastructure.Security;
+using StockFlow.Infrastructure.Storage;
+using StockFlow.Application.Settings;
 
 namespace StockFlow.Infrastructure;
 
@@ -57,9 +60,19 @@ public static class DependencyInjection
 
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        // SEC-03: every authenticated policy also requires MFA for System Administrators (see MfaEnrolledHandler).
+        services.AddScoped<IAuthorizationHandler, MfaEnrolledHandler>();
+        services.Configure<AuthorizationOptions>(o =>
+            o.DefaultPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().AddRequirements(MfaEnrolledRequirement.Instance).Build());
         services.AddScoped<ISignInService, SignInService>();
+        services.AddScoped<ISessionRefreshTickets, SessionRefreshTickets>();
+        services.AddScoped<IPublicUrlProvider, PublicUrlProvider>();
+        // Email:Smtp (falls back to the older Smtp section); Development/Testing write emails to App_Data/emails.
+        services.Configure<SmtpOptions>(configuration.GetSection(SmtpOptions.LegacySection));
         services.Configure<SmtpOptions>(configuration.GetSection(SmtpOptions.Section));
         services.AddScoped<IEmailSender, SmtpEmailSender>();
+        services.AddSingleton<ILogoStorage, FileSystemLogoStorage>();
+        services.AddHostedService<LowStockDigestWorker>();
         services.AddScoped<DemoDataSeeder>();
 
         services.AddHealthChecks().AddDbContextCheck<StockFlowDbContext>("database", tags: ["ready"]);
@@ -90,11 +103,16 @@ public static class DependencyInjection
                 o.Lockout.AllowedForNewUsers = true;
                 o.User.RequireUniqueEmail = true;
                 o.SignIn.RequireConfirmedAccount = false;
+                // SEC-04: reset links expire after 1 hour and work once (security stamp changes on reset).
+                o.Tokens.PasswordResetTokenProvider = ExpiringPasswordResetTokenProvider.ProviderName;
             })
             .AddRoles<ApplicationRole>()
             .AddEntityFrameworkStores<StockFlowDbContext>()
             .AddSignInManager<ApplicationSignInManager>()
-            .AddDefaultTokenProviders();
+            .AddDefaultTokenProviders()
+            .AddTokenProvider<ExpiringPasswordResetTokenProvider>(ExpiringPasswordResetTokenProvider.ProviderName)
+            // SEC-01: the 10,000 most common passwords are rejected.
+            .AddPasswordValidator<CommonPasswordValidator>();
 
         // SEC-05: deactivation / security-stamp changes end sessions within 5 minutes.
         services.Configure<SecurityStampValidatorOptions>(o =>

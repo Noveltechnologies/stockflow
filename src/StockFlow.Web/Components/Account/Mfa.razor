@@ -1,0 +1,177 @@
+@page "/account/mfa"
+@attribute [Authorize]
+@attribute [AllowWithoutMfa]
+@attribute [ExcludeFromInteractiveRouting]
+@layout EmptyLayout
+@using StockFlow.Application.Account
+@inject IAccountService Account
+@inject ISignInService SignInService
+@inject NavigationManager Navigation
+
+@*
+  S-04 Set up two-step verification (also: regenerate recovery codes, reset). Static SSR and exempt from the MFA
+  requirement, so a System Administrator without MFA can reach it — and nothing else (SEC-03).
+  The QR code is drawn on the server; the secret never leaves this page.
+*@
+<PageTitle>Two-step verification · StockFlow</PageTitle>
+
+<div class="sf-signin-card sf-mfa-card">
+    <h1 class="sf-title">Two-step verification</h1>
+
+    @if (_codes is not null)
+    {
+        <div class="sf-alert sf-alert--success" role="status">@_codesMessage</div>
+        <p class="sf-mfa-text">
+            Save these recovery codes somewhere safe. Each one signs you in once if you lose your phone.
+            <strong>They are shown only now.</strong>
+        </p>
+        <pre class="sf-codes" id="recovery-codes">@string.Join("\n", _codes)</pre>
+        <div class="sf-mfa-actions">
+            <button type="button" class="sf-button sf-button--secondary" data-copy-target="recovery-codes">Copy</button>
+            <button type="button" class="sf-button sf-button--secondary" data-download-target="recovery-codes" data-download-name="stockflow-recovery-codes.txt">Download</button>
+        </div>
+        <a class="sf-button sf-button--primary sf-button--block" href="@SafeReturnUrl">Continue</a>
+    }
+    else if (_setup is null)
+    {
+        <div class="sf-alert sf-alert--error" role="alert">@(_error ?? "Something went wrong. Reload the page.")</div>
+    }
+    else if (!_setup.TwoFactorEnabled)
+    {
+        @if (_setup.MfaRequired)
+        {
+            <div class="sf-alert sf-alert--warning" role="status">
+                System Administrators must use two-step verification. Set it up to continue.
+            </div>
+        }
+        <ol class="sf-mfa-steps">
+            <li>
+                <div class="sf-mfa-step-title">Scan this code with an authenticator app</div>
+                <div class="sf-mfa-text sf-text-secondary">Microsoft Authenticator, Google Authenticator, 1Password or similar.</div>
+                <div class="sf-qr" role="img" aria-label="QR code for your authenticator app">@((MarkupString)_setup.QrCodeSvg!)</div>
+                <div class="sf-mfa-text sf-text-secondary">Can't scan it? Enter this key in the app instead:</div>
+                <code class="sf-key" id="shared-key">@_setup.SharedKey</code>
+            </li>
+            <li>
+                <div class="sf-mfa-step-title">Enter the 6-digit code the app shows</div>
+                @if (_error is not null)
+                {
+                    <div class="sf-alert sf-alert--error" role="alert">@_error</div>
+                }
+                <form method="post" @formname="mfa-verify" @onsubmit="VerifyAsync" novalidate>
+                    <AntiforgeryToken />
+                    <div class="sf-field">
+                        <label for="code">Code</label>
+                        <input id="code" name="Code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus aria-required="true" />
+                    </div>
+                    <button type="submit" class="sf-button sf-button--primary sf-button--block">Verify and turn on</button>
+                </form>
+            </li>
+        </ol>
+        <form action="/sign-out" method="post" class="sf-signin-links">
+            <AntiforgeryToken />
+            <button type="submit" class="sf-link-button">Sign out</button>
+        </form>
+    }
+    else
+    {
+        @if (_message is not null)
+        {
+            <div class="sf-alert sf-alert--success" role="status">@_message</div>
+        }
+        @if (_error is not null)
+        {
+            <div class="sf-alert sf-alert--error" role="alert">@_error</div>
+        }
+        <p class="sf-mfa-text">Two-step verification is <strong>on</strong>. You have @_setup.RecoveryCodesLeft recovery code@(_setup.RecoveryCodesLeft == 1 ? "" : "s") left.</p>
+        <form method="post" @formname="mfa-regenerate" @onsubmit="RegenerateAsync" class="sf-mfa-form">
+            <AntiforgeryToken />
+            <button type="submit" class="sf-button sf-button--secondary sf-button--block">Generate new recovery codes</button>
+            <div class="sf-caption sf-text-secondary">Your old recovery codes stop working.</div>
+        </form>
+        <form method="post" @formname="mfa-reset" @onsubmit="ResetAsync" class="sf-mfa-form">
+            <AntiforgeryToken />
+            <button type="submit" class="sf-button sf-button--danger sf-button--block">Reset two-step verification</button>
+            <div class="sf-caption sf-text-secondary">
+                Use this for a new phone. Your current app stops working@(_setup.MfaRequired ? " and you must set it up again before you continue" : "").
+            </div>
+        </form>
+        <div class="sf-signin-links"><a href="/account">Back to my account</a></div>
+    }
+</div>
+<script src="@Assets["js/mfa.js"]"></script>
+
+@code {
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromForm(FormName = "mfa-verify")]
+    private string? Code { get; set; }
+
+    private MfaSetupDto? _setup;
+    private IReadOnlyList<string>? _codes;
+    private string _codesMessage = "";
+    private string? _error;
+    private string? _message;
+
+    private string SafeReturnUrl => LocalUrl.Safe(ReturnUrl);
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            _setup = await Account.GetMfaSetupAsync();
+            // A new authenticator key changes the security stamp: renew this session's cookie in the same response.
+            if (_setup.SecurityStampChanged) await SignInService.RefreshSignInAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.For(ex);
+        }
+    }
+
+    private async Task VerifyAsync()
+    {
+        try
+        {
+            var result = await Account.VerifyMfaSetupAsync(Code ?? "");
+            await SignInService.RefreshSignInAsync();
+            _codes = result.RecoveryCodes;
+            _codesMessage = "Two-step verification is on.";
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.FieldErrors(ex).Values.SelectMany(v => v).FirstOrDefault() ?? ErrorMessages.For(ex);
+        }
+    }
+
+    private async Task RegenerateAsync()
+    {
+        try
+        {
+            _codes = (await Account.RegenerateRecoveryCodesAsync()).RecoveryCodes;
+            _codesMessage = "New recovery codes generated. The old ones no longer work.";
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.For(ex);
+        }
+    }
+
+    private async Task ResetAsync()
+    {
+        try
+        {
+            await Account.ResetMfaAsync();
+            await SignInService.RefreshSignInAsync();
+            await LoadAsync();
+            if (_setup is { TwoFactorEnabled: true }) _message = "Two-step verification was reset.";
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.For(ex);
+        }
+    }
+}

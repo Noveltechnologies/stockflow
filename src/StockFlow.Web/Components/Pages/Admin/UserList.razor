@@ -1,0 +1,126 @@
+@page "/admin/users"
+@attribute [Authorize(Policy = Permissions.UsersManage)]
+@using StockFlow.Application.UserAdmin
+@implements IDisposable
+@inject IUserAdminService Users
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+
+@* S-42 Users. Filters (search, role, status) live in the URL. *@
+<PageTitle>Users · StockFlow</PageTitle>
+
+<PageHeader Title="Users">
+    <Actions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/admin/users/new" StartIcon="@Icons.Material.Outlined.Add">New user</MudButton>
+    </Actions>
+</PageHeader>
+
+<FilterBar SearchPlaceholder="Search name or email" ExtraKeys="FilterKeys">
+    <MudSelect T="string" Value="_role" ValueChanged="v => SetFilter(RoleKey, v)" Label="Role" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Clearable="true" Style="width:200px" Dense="true">
+        @foreach (var r in _roles)
+        {
+            <MudSelectItem T="string" Value="@r.Id.ToString()">@r.Name</MudSelectItem>
+        }
+    </MudSelect>
+    <MudSelect T="string" Value="_status" ValueChanged="v => SetFilter(StatusKey, v)" Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Clearable="true" Style="width:200px" Dense="true">
+        <MudSelectItem T="string" Value="@("active")">Active</MudSelectItem>
+        <MudSelectItem T="string" Value="@("inactive")">Inactive</MudSelectItem>
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="UserListItemDto" Load="LoadAsync" Search="_search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+            OnRowClick="OpenUser">
+    <Columns>
+        <PropertyColumn Property="u => u.FullName" Title="Full name" />
+        <PropertyColumn Property="u => u.Email" Title="Email" />
+        <TemplateColumn T="UserListItemDto" Title="Roles" Sortable="false">
+            <CellTemplate>@string.Join(", ", context.Item.Roles)</CellTemplate>
+        </TemplateColumn>
+        <TemplateColumn T="UserListItemDto" Title="Warehouses" Sortable="false" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>
+                @if (context.Item.HasAllWarehouses)
+                {
+                    <span class="sf-text-secondary">All</span>
+                }
+                else if (context.Item.WarehouseCount == 0)
+                {
+                    <span>0</span>
+                }
+                else
+                {
+                    <MudTooltip Text="@string.Join(", ", context.Item.Warehouses)">
+                        <span class="sf-underline-dotted">@context.Item.WarehouseCount</span>
+                    </MudTooltip>
+                }
+            </CellTemplate>
+        </TemplateColumn>
+        <PropertyColumn Property="u => u.IsActive" Title="Status">
+            <CellTemplate>
+                <StatusBadge Text="@(context.Item.IsActive ? "Active" : "Inactive")" />
+            </CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="u => u.LastSignInAt" Title="Last sign-in">
+            <CellTemplate>
+                @if (context.Item.LastSignInAt is { } at)
+                {
+                    <MudTooltip Text="@Fmt.DateTime(at, Clock)"><span>@Fmt.Relative(at, Clock)</span></MudTooltip>
+                }
+                else
+                {
+                    <span class="sf-text-secondary">Never</span>
+                }
+            </CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="No users yet." />
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private const string RoleKey = "role";
+    private const string StatusKey = "status";
+    private static readonly IReadOnlyList<string> FilterKeys = [RoleKey, StatusKey];
+
+    private SfDataGrid<UserListItemDto>? _grid;
+    private IReadOnlyList<RoleRefDto> _roles = [];
+    private string? _search, _role, _status;
+
+    private bool HasFilters => !string.IsNullOrWhiteSpace(_search) || _role is not null || _status is not null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        ReadUrl();
+        Navigation.LocationChanged += OnLocationChanged;
+        _roles = (await Users.GetFormOptionsAsync()).Roles;
+    }
+
+    private void ReadUrl()
+    {
+        _search = UrlState.Get(Navigation, FilterBar.SearchKey);
+        _role = UrlState.Get(Navigation, RoleKey);
+        _status = UrlState.Get(Navigation, StatusKey);
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var before = (_search, _role, _status);
+        ReadUrl();
+        if (before != (_search, _role, _status)) InvokeAsync(async () => { StateHasChanged(); if (_grid is not null) await _grid.Reload(); });
+    }
+
+    private void SetFilter(string key, string? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, [FilterBar.PageKey] = null });
+
+    private void ClearFilters() => UrlState.Set(Navigation, new Dictionary<string, object?>
+        { [FilterBar.SearchKey] = null, [RoleKey] = null, [StatusKey] = null, [FilterBar.PageKey] = null });
+
+    private Task<PagedResult<UserListItemDto>> LoadAsync(PageRequest page, CancellationToken ct) =>
+        Users.ListAsync(new UserFilter { RoleId = Guid.TryParse(_role, out var r) ? r : null, Status = _status }, page, ct);
+
+    private void OpenUser(UserListItemDto u) => Navigation.NavigateTo($"/admin/users/{u.Id}");
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

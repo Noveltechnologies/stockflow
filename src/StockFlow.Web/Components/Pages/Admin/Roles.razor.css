@@ -1,0 +1,11 @@
+.sf-matrix-wrap { overflow: auto; max-height: calc(100vh - 220px); }
+.sf-matrix { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 14px; }
+.sf-matrix th, .sf-matrix td { border-bottom: 1px solid var(--sf-border); padding: 6px 12px; }
+.sf-matrix thead th { position: sticky; top: 0; background: var(--sf-surface); z-index: 2; text-align: center; font-weight: 600; vertical-align: bottom; }
+.sf-matrix thead th.sf-matrix-perm { text-align: left; left: 0; z-index: 3; }
+.sf-matrix-perm { text-align: left; min-width: 280px; position: sticky; left: 0; background: var(--sf-surface); z-index: 1; }
+.sf-matrix-role { min-width: 120px; }
+.sf-matrix-cell { text-align: center; }
+.sf-matrix-cell.sf-changed { background: #FFF8E1; }
+.sf-matrix-area th { text-align: left; background: #F5F7FA; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--sf-text-secondary); padding-top: 10px; }
+.sf-perm-name { font-weight: 500; }

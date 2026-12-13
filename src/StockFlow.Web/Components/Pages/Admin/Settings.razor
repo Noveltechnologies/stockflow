@@ -1,0 +1,286 @@
+@page "/admin/settings"
+@attribute [Authorize(Policy = Permissions.SettingsManage)]
+@using StockFlow.Application.Settings
+@inject ISettingsAdminService SettingsAdmin
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+
+@* S-45 Settings: Company, Regional, Approvals, Purchasing, Low stock. One Save with a confirmation listing the changed values. *@
+<PageTitle>Settings · StockFlow</PageTitle>
+
+<PageHeader Title="Settings">
+    <Actions>
+        @if (_saved is not null)
+        {
+            <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="@(!HasChanges || _busy)">Discard changes</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(!HasChanges || _busy)">Save</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_saved is null)
+{
+    <MudSkeleton Height="400px" />
+}
+else
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4"><span class="sf-preline">@_error</span></MudAlert>
+    }
+    <div class="sf-settings">
+        <MudPaper Class="sf-card pa-6" Elevation="0">
+            <h2 class="sf-section-title">Company</h2>
+            <MudTextField @bind-Value="_m.CompanyName" Label="Company name" Required="true" MaxLength="200" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Class="mb-4" Error="@Has("companyName")" ErrorText="@For("companyName")" />
+            <div class="sf-field-label">Logo</div>
+            <div class="d-flex align-center gap-4">
+                <div class="sf-logo-preview">
+                    @if (_logoPreview is not null)
+                    {
+                        <img src="@_logoPreview" alt="Company logo" />
+                    }
+                    else if (!string.IsNullOrEmpty(_m.LogoBlobPath))
+                    {
+                        <img src="/api/v1/settings/logo?v=@Uri.EscapeDataString(_m.LogoBlobPath)" alt="Company logo" />
+                    }
+                    else
+                    {
+                        <span class="sf-caption sf-text-secondary">No logo</span>
+                    }
+                </div>
+                <div>
+                    <MudFileUpload T="IBrowserFile" FilesChanged="UploadLogoAsync" Accept=".png,.svg,image/png,image/svg+xml" MaximumFileCount="1">
+                        <CustomContent Context="upload">
+                            <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Upload" Disabled="_busy"
+                                       OnClick="upload.OpenFilePickerAsync">Upload logo</MudButton>
+                        </CustomContent>
+                    </MudFileUpload>
+                    @if (!string.IsNullOrEmpty(_m.LogoBlobPath))
+                    {
+                        <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" OnClick="RemoveLogo">Remove logo</MudButton>
+                    }
+                    <div class="sf-caption sf-text-secondary">PNG or SVG, up to 500 KB.</div>
+                    @if (Has("logoBlobPath") || Has("logo"))
+                    {
+                        <div class="sf-field-error">@(For("logoBlobPath") ?? For("logo"))</div>
+                    }
+                </div>
+            </div>
+        </MudPaper>
+
+        <MudPaper Class="sf-card pa-6" Elevation="0">
+            <h2 class="sf-section-title">Regional</h2>
+            <MudAutocomplete T="string" @bind-Value="_m.CurrencyCode" Label="Currency" SearchFunc="SearchCurrencies" ToStringFunc="CurrencyLabel"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="_saved.RegionalLocked" Disabled="_saved.RegionalLocked"
+                             Strict="true" MaxItems="400" Class="mb-4" Error="@Has("currencyCode")" ErrorText="@For("currencyCode")" />
+            <MudAutocomplete T="string" @bind-Value="_m.BusinessTimeZone" Label="Business time zone" SearchFunc="SearchTimeZones"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="_saved.RegionalLocked" Disabled="_saved.RegionalLocked"
+                             Strict="true" MaxItems="600" Class="mb-2" Error="@Has("businessTimeZone")" ErrorText="@For("businessTimeZone")" />
+            @if (_saved.RegionalLocked)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                    @ISettingsAdminService.RegionalLockedMessage Amounts and dates already posted would no longer add up.
+                </MudAlert>
+            }
+            else
+            {
+                <div class="sf-caption sf-text-secondary">Dates on documents and reports use this time zone. Both lock after the first stock posting.</div>
+            }
+        </MudPaper>
+
+        <MudPaper Class="sf-card pa-6" Elevation="0">
+            <h2 class="sf-section-title">Approvals</h2>
+            <MudNumericField T="decimal" @bind-Value="_m.PoApprovalThreshold" Label="Purchase orders need approval above" Min="0" Format="N2"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4" Adornment="Adornment.End" AdornmentText="@_m.CurrencyCode"
+                             HideSpinButtons="true" Error="@Has("poApprovalThreshold")" ErrorText="@For("poApprovalThreshold")"
+                             HelperText="Grand total above this amount. 0 = every purchase order needs approval." />
+            <MudNumericField T="decimal" @bind-Value="_m.AdjustmentApprovalThreshold" Label="Stock increases need approval above" Min="0" Format="N2"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.End" AdornmentText="@_m.CurrencyCode"
+                             HideSpinButtons="true" Error="@Has("adjustmentApprovalThreshold")" ErrorText="@For("adjustmentApprovalThreshold")"
+                             HelperText="Value of an adjustment's increases. Decreases always need approval." />
+        </MudPaper>
+
+        <MudPaper Class="sf-card pa-6" Elevation="0">
+            <h2 class="sf-section-title">Purchasing</h2>
+            <MudNumericField T="decimal" @bind-Value="_m.ReceiptTolerancePercent" Label="Receipt tolerance" Min="0" Max="50" Format="0.##"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4" Adornment="Adornment.End" AdornmentText="%"
+                             HideSpinButtons="true" Error="@Has("receiptTolerancePercent")" ErrorText="@For("receiptTolerancePercent")"
+                             HelperText="How much more than ordered may be received (0–50 %)." />
+            <MudNumericField T="decimal" @bind-Value="_m.DefaultTaxRatePercent" Label="Default tax rate" Min="0" Max="100" Format="0.##"
+                             Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.End" AdornmentText="%"
+                             HideSpinButtons="true" Error="@Has("defaultTaxRatePercent")" ErrorText="@For("defaultTaxRatePercent")"
+                             HelperText="Pre-filled on new order lines." />
+        </MudPaper>
+
+        <MudPaper Class="sf-card pa-6" Elevation="0">
+            <h2 class="sf-section-title">Low stock</h2>
+            <MudSwitch T="bool" @bind-Value="_m.LowStockDigestEnabled" Color="Color.Primary" Label="Send a daily low-stock email" Class="mb-2" />
+            <MudTimePicker Time="_m.LowStockDigestTime.ToTimeSpan()" TimeChanged="t => _m.LowStockDigestTime = TimeOnly.FromTimeSpan(t ?? TimeSpan.Zero)"
+                           Label="Send at" AmPm="false" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4" Disabled="@(!_m.LowStockDigestEnabled)"
+                           Error="@Has("lowStockDigestTime")" ErrorText="@For("lowStockDigestTime")" HelperText="Business time zone." />
+            <MudTextField @bind-Value="_m.LowStockDigestRecipients" Label="Recipients" Variant="Variant.Outlined" Margin="Margin.Dense" Lines="2"
+                          Disabled="@(!_m.LowStockDigestEnabled)" Error="@Has("lowStockDigestRecipients")" ErrorText="@For("lowStockDigestRecipients")"
+                          HelperText="Email addresses, separated by commas or semicolons." />
+        </MudPaper>
+    </div>
+}
+
+@code {
+    private sealed class Model
+    {
+        public string CompanyName { get; set; } = "";
+        public string? LogoBlobPath { get; set; }
+        public string CurrencyCode { get; set; } = "";
+        public string BusinessTimeZone { get; set; } = "";
+        public decimal PoApprovalThreshold { get; set; }
+        public decimal AdjustmentApprovalThreshold { get; set; }
+        public decimal ReceiptTolerancePercent { get; set; }
+        public decimal DefaultTaxRatePercent { get; set; }
+        public bool LowStockDigestEnabled { get; set; }
+        public TimeOnly LowStockDigestTime { get; set; }
+        public string? LowStockDigestRecipients { get; set; }
+
+        public SettingsDto ToDto(SettingsDto basis) => basis with
+        {
+            CompanyName = CompanyName, LogoBlobPath = LogoBlobPath, CurrencyCode = CurrencyCode, BusinessTimeZone = BusinessTimeZone,
+            PoApprovalThreshold = PoApprovalThreshold, AdjustmentApprovalThreshold = AdjustmentApprovalThreshold,
+            ReceiptTolerancePercent = ReceiptTolerancePercent, DefaultTaxRatePercent = DefaultTaxRatePercent,
+            LowStockDigestEnabled = LowStockDigestEnabled, LowStockDigestTime = LowStockDigestTime, LowStockDigestRecipients = LowStockDigestRecipients,
+        };
+    }
+
+    private SettingsDto? _saved;
+    private Model _m = new();
+    private SettingsOptionsDto _options = new([], []);
+    private Exception? _loadError;
+    private string? _error;
+    private string? _logoPreview;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private bool _busy;
+
+    private IReadOnlyList<SettingChangeDto> Changes => _saved is null ? [] : SettingsDiff.Compute(_saved, _m.ToDto(_saved));
+    private bool HasChanges => Changes.Count > 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _options = SettingsAdmin.GetOptions();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _saved = await SettingsAdmin.GetAsync();
+            Discard();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private void Discard()
+    {
+        var s = _saved!;
+        _error = null;
+        _logoPreview = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        _m = new Model
+        {
+            CompanyName = s.CompanyName, LogoBlobPath = s.LogoBlobPath, CurrencyCode = s.CurrencyCode, BusinessTimeZone = s.BusinessTimeZone,
+            PoApprovalThreshold = s.PoApprovalThreshold, AdjustmentApprovalThreshold = s.AdjustmentApprovalThreshold,
+            ReceiptTolerancePercent = s.ReceiptTolerancePercent, DefaultTaxRatePercent = s.DefaultTaxRatePercent,
+            LowStockDigestEnabled = s.LowStockDigestEnabled, LowStockDigestTime = s.LowStockDigestTime, LowStockDigestRecipients = s.LowStockDigestRecipients,
+        };
+    }
+
+    private Task<IEnumerable<string>> SearchCurrencies(string? text, CancellationToken ct) => Task.FromResult(
+        _options.Currencies.Where(c => string.IsNullOrWhiteSpace(text) || c.Label.Contains(text, StringComparison.OrdinalIgnoreCase)
+                                       || c.Value.Contains(text, StringComparison.OrdinalIgnoreCase)).Select(c => c.Value));
+
+    private string CurrencyLabel(string? code) => code is null ? "" : _options.Currencies.FirstOrDefault(c => c.Value == code)?.Label ?? code;
+
+    private Task<IEnumerable<string>> SearchTimeZones(string? text, CancellationToken ct) => Task.FromResult(
+        _options.TimeZones.Where(z => string.IsNullOrWhiteSpace(text) || z.Value.Contains(text, StringComparison.OrdinalIgnoreCase)
+                                      || z.Label.Contains(text, StringComparison.OrdinalIgnoreCase)).Select(z => z.Value));
+
+    private bool Has(string field) => _fieldErrors.ContainsKey(field);
+    private string? For(string field) => _fieldErrors.TryGetValue(field, out var e) ? string.Join(" ", e) : null;
+
+    private async Task UploadLogoAsync(IBrowserFile? file)
+    {
+        if (file is null) return;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (file.Size > ISettingsAdminService.MaxLogoBytes)
+        {
+            _fieldErrors = new Dictionary<string, string[]> { ["logo"] = ["The logo must be 500 KB or smaller."] };
+            return;
+        }
+        _busy = true;
+        try
+        {
+            using var buffer = new MemoryStream();
+            await file.OpenReadStream(ISettingsAdminService.MaxLogoBytes).CopyToAsync(buffer);
+            var bytes = buffer.ToArray();
+            _m.LogoBlobPath = await SettingsAdmin.UploadLogoAsync(bytes, file.Name);
+            var type = file.Name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ? "image/svg+xml" : "image/png";
+            _logoPreview = $"data:{type};base64,{Convert.ToBase64String(bytes)}";
+        }
+        catch (Exception ex)
+        {
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            if (_fieldErrors.Count == 0) _error = ErrorMessages.For(ex);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void RemoveLogo()
+    {
+        _m.LogoBlobPath = null;
+        _logoPreview = null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        var changes = Changes;
+        var message = string.Join("\n", changes.Select(c => $"• {c.Label}: {Show(c.Before)} → {Show(c.After)}"));
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Save settings?", message, "Save changes"));
+        if (confirmed is null) return;
+        _busy = true;
+        try
+        {
+            var m = _m;
+            var result = await SettingsAdmin.UpdateAsync(new SettingsSaveRequest(m.CompanyName, m.LogoBlobPath, m.CurrencyCode, m.BusinessTimeZone,
+                m.PoApprovalThreshold, m.AdjustmentApprovalThreshold, m.ReceiptTolerancePercent, m.DefaultTaxRatePercent,
+                m.LowStockDigestEnabled, m.LowStockDigestTime, m.LowStockDigestRecipients, _saved!.RowVersion));
+            _saved = result.Settings;
+            Discard();
+            Toaster.Success(result.Changes.Count == 1 ? "1 setting saved" : $"{result.Changes.Count} settings saved");
+        }
+        catch (Exception ex)
+        {
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            _error = ErrorMessages.IsVersionConflict(ex)
+                ? "Someone else saved the settings meanwhile. Discard your changes to load the latest values, then try again."
+                : _fieldErrors.Count == 0 ? ErrorMessages.For(ex) : null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Show(string? value) => string.IsNullOrEmpty(value) ? "(empty)" : value;
+}

@@ -1,0 +1,26 @@
+@page "/account/session-refresh"
+@attribute [Authorize]
+@attribute [AllowWithoutMfa]
+@attribute [ExcludeFromInteractiveRouting]
+@layout EmptyLayout
+@using StockFlow.Application.Account
+@inject ISignInService SignInService
+@inject NavigationManager Navigation
+
+@*
+  After an interactive page changes the user's own security stamp (password change), it sends the browser here
+  with a one-minute ticket; this static request renews the auth cookie, then returns to the page.
+*@
+<PageTitle>One moment · StockFlow</PageTitle>
+<div class="sf-signin-card"><p>One moment…</p></div>
+
+@code {
+    [SupplyParameterFromQuery] private string? Ticket { get; set; }
+    [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await SignInService.RefreshSignInWithTicketAsync(Ticket);
+        Navigation.NavigateTo(LocalUrl.Safe(ReturnUrl), forceLoad: true);
+    }
+}

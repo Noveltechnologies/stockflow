@@ -1,0 +1,161 @@
+@page "/account"
+@using StockFlow.Application.Account
+@inject IAccountService Account
+@inject ISessionRefreshTickets Tickets
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+@* S-05 My account: full name editable; email, roles and warehouses read-only; change password; two-step verification. *@
+<PageTitle>My account · StockFlow</PageTitle>
+
+<PageHeader Title="My account" />
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_me is null)
+{
+    <MudSkeleton Height="240px" />
+}
+else
+{
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="6">
+            <MudPaper Class="sf-card pa-6" Elevation="0">
+                <h2 class="sf-section-title">Profile</h2>
+                <MudTextField @bind-Value="_fullName" Label="Full name" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="150"
+                              Required="true" Error="@(_profileError is not null)" ErrorText="@_profileError" Class="mb-4" />
+                <MudTextField Value="_me.Email" Label="Email" Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="true" Disabled="true" Class="mb-4"
+                              HelperText="Ask an administrator to change your email." />
+                <div class="mb-4">
+                    <div class="sf-caption sf-text-secondary">Roles</div>
+                    <div>@string.Join(", ", _me.Roles)</div>
+                </div>
+                <div class="mb-4">
+                    <div class="sf-caption sf-text-secondary">Warehouses</div>
+                    <div>@(_me.HasAllWarehouses ? "All warehouses" : _me.Warehouses.Count == 0 ? "None assigned" : string.Join(", ", _me.Warehouses))</div>
+                </div>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveProfileAsync" Disabled="_savingProfile">Save</MudButton>
+            </MudPaper>
+        </MudItem>
+        <MudItem xs="12" md="6">
+            <MudPaper Class="sf-card pa-6 mb-4" Elevation="0">
+                <h2 class="sf-section-title">Change password</h2>
+                <MudTextField @bind-Value="_current" Label="Current password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Class="mb-4" autocomplete="current-password" Error="@HasError("currentPassword")" ErrorText="@ErrorFor("currentPassword")" />
+                <MudTextField @bind-Value="_new" Label="New password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Immediate="true" Class="mb-2" autocomplete="new-password" Error="@HasError("newPassword")" ErrorText="@ErrorFor("newPassword")" />
+                <ul class="sf-policy">
+                    @foreach (var rule in PasswordPolicy.Rules)
+                    {
+                        <li class="@(rule.IsMet(_new ?? "") ? "sf-ok" : "")">@rule.Label</li>
+                    }
+                </ul>
+                <MudTextField @bind-Value="_confirm" Label="Confirm new password" InputType="InputType.Password" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Immediate="true" Class="mb-4" autocomplete="new-password"
+                              Error="@(HasError("confirmPassword") || (!string.IsNullOrEmpty(_confirm) && _confirm != _new))"
+                              ErrorText="@(ErrorFor("confirmPassword") ?? "The passwords don't match.")" />
+                @if (_passwordError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_passwordError</MudAlert>
+                }
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ChangePasswordAsync" Disabled="_changingPassword">Change password</MudButton>
+                <div class="sf-caption sf-text-secondary mt-2">You stay signed in here; other sessions are signed out.</div>
+            </MudPaper>
+            <MudPaper Class="sf-card pa-6" Elevation="0">
+                <h2 class="sf-section-title">Two-step verification</h2>
+                @if (_me.TwoFactorEnabled)
+                {
+                    <p class="mb-4">On · @_me.RecoveryCodesLeft recovery code@(_me.RecoveryCodesLeft == 1 ? "" : "s") left</p>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="/account/mfa">Reset or regenerate codes</MudButton>
+                }
+                else
+                {
+                    <p class="mb-4">Off. Add a 6-digit code from an authenticator app to your sign-in.@(_me.MfaRequired ? " Required for System Administrators." : "")</p>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/account/mfa">Set up</MudButton>
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    private MyAccountDto? _me;
+    private Exception? _loadError;
+    private string _fullName = "";
+    private string? _profileError;
+    private bool _savingProfile;
+    private string? _current, _new, _confirm;
+    private string? _passwordError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private bool _changingPassword;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _me = await Account.GetMyAccountAsync();
+            _fullName = _me.FullName;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private async Task SaveProfileAsync()
+    {
+        _profileError = null;
+        _savingProfile = true;
+        try
+        {
+            await Account.UpdateProfileAsync(new ProfileSaveRequest(_fullName));
+            Toaster.Success("Profile saved");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _profileError = ErrorMessages.FieldErrors(ex).Values.SelectMany(v => v).FirstOrDefault() ?? ErrorMessages.For(ex);
+        }
+        finally
+        {
+            _savingProfile = false;
+        }
+    }
+
+    private bool HasError(string field) => _fieldErrors.ContainsKey(field);
+    private string? ErrorFor(string field) => _fieldErrors.TryGetValue(field, out var e) ? string.Join(" ", e) : null;
+
+    private async Task ChangePasswordAsync()
+    {
+        _passwordError = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        _changingPassword = true;
+        try
+        {
+            await Account.ChangePasswordAsync(new ChangePasswordRequest(_current ?? "", _new ?? "", _confirm ?? ""));
+            // The security stamp changed: renew this browser's cookie through a short static request.
+            var ticket = await Tickets.CreateAsync();
+            Navigation.NavigateTo($"/account/session-refresh?ticket={Uri.EscapeDataString(ticket)}&returnUrl={Uri.EscapeDataString("/account?passwordChanged=1")}", forceLoad: true);
+        }
+        catch (Exception ex)
+        {
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            if (_fieldErrors.Count == 0) _passwordError = ErrorMessages.For(ex);
+            _changingPassword = false;
+        }
+    }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && UrlState.Get(Navigation, "passwordChanged") == "1")
+        {
+            Toaster.Success("Password changed");
+            UrlState.Set(Navigation, "passwordChanged", null);
+        }
+    }
+}

@@ -1,0 +1,158 @@
+@page "/admin/roles"
+@attribute [Authorize(Policy = Permissions.RolesManage)]
+@using StockFlow.Application.RoleAdmin
+@inject IRoleAdminService RoleAdmin
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+
+@* S-44 Roles and permissions: matrix of roles × permissions grouped by area; one Save with a confirmation listing the changes. *@
+<PageTitle>Roles and permissions · StockFlow</PageTitle>
+
+<PageHeader Title="Roles and permissions">
+    <Actions>
+        @if (_roles is not null)
+        {
+            <MudButton Variant="Variant.Text" OnClick="Discard" Disabled="@(!HasChanges || _saving)">Discard changes</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="@(!HasChanges || _saving)">Save</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_roles is null)
+{
+    <MudSkeleton Height="400px" />
+}
+else
+{
+    @if (_error is not null)
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+    }
+    <MudPaper Class="sf-card sf-matrix-wrap" Elevation="0">
+        <table class="sf-matrix">
+            <thead>
+                <tr>
+                    <th class="sf-matrix-perm">Permission</th>
+                    @foreach (var role in _roles)
+                    {
+                        <th class="sf-matrix-role">
+                            <div>@role.Name</div>
+                            <div class="sf-caption sf-text-secondary">@role.UserCount user@(role.UserCount == 1 ? "" : "s")</div>
+                        </th>
+                    }
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var area in _catalog)
+                {
+                    <tr class="sf-matrix-area"><th colspan="@(_roles.Count + 1)">@area.Area</th></tr>
+                    @foreach (var permission in area.Permissions)
+                    {
+                        <tr>
+                            <td class="sf-matrix-perm">
+                                <div class="sf-perm-name">@permission.Name</div>
+                                <div class="sf-caption sf-text-secondary">@permission.Description</div>
+                            </td>
+                            @foreach (var role in _roles)
+                            {
+                                var locked = IsLocked(role, permission.Name);
+                                var on = _edits[role.Id].Contains(permission.Name);
+                                var changed = on != role.Permissions.Contains(permission.Name);
+                                <td class="sf-matrix-cell @(changed ? "sf-changed" : "")">
+                                    <MudTooltip Text="@(locked ? IRoleAdminService.AdministratorLockoutMessage : $"{role.Name}: {permission.Name}")">
+                                        <MudCheckBox T="bool" Value="on" ValueChanged="v => Toggle(role.Id, permission.Name, v)" Disabled="locked" Dense="true"
+                                                     Color="Color.Primary" aria-label="@($"{role.Name}: {permission.Name}")" />
+                                    </MudTooltip>
+                                </td>
+                            }
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </MudPaper>
+    <div class="sf-caption sf-text-secondary mt-2">Changes apply at once to everyone with the role. Every change is recorded in the audit log.</div>
+}
+
+@code {
+    private IReadOnlyList<RoleDto>? _roles;
+    private IReadOnlyList<PermissionAreaDto> _catalog = [];
+    private Dictionary<Guid, HashSet<string>> _edits = [];
+    private Exception? _loadError;
+    private string? _error;
+    private bool _saving;
+
+    private bool HasChanges => _roles is not null && _roles.Any(r => !_edits[r.Id].SetEquals(r.Permissions));
+
+    protected override async Task OnInitializedAsync()
+    {
+        _catalog = RoleAdmin.GetPermissionCatalog();
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _roles = await RoleAdmin.ListAsync();
+            Discard();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private void Discard()
+    {
+        _error = null;
+        _edits = _roles!.ToDictionary(r => r.Id, r => r.Permissions.ToHashSet());
+    }
+
+    private static bool IsLocked(RoleDto role, string permission) =>
+        role.Id == StockFlow.Application.Security.Roles.SystemAdministratorId && RoleAdminService.AdministratorKeeps.Contains(permission);
+
+    private void Toggle(Guid roleId, string permission, bool on)
+    {
+        if (on) _edits[roleId].Add(permission);
+        else _edits[roleId].Remove(permission);
+    }
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        var changed = _roles!.Where(r => !_edits[r.Id].SetEquals(r.Permissions)).ToList();
+        var lines = changed.Select(r =>
+        {
+            var added = _edits[r.Id].Except(r.Permissions).OrderBy(p => p).ToList();
+            var removed = r.Permissions.Except(_edits[r.Id]).OrderBy(p => p).ToList();
+            var parts = new List<string>();
+            if (added.Count > 0) parts.Add("adds " + string.Join(", ", added));
+            if (removed.Count > 0) parts.Add("removes " + string.Join(", ", removed));
+            return $"• {r.Name}: {string.Join("; ", parts)}";
+        });
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Save permission changes?",
+            string.Join("\n", lines) + "\n\nUsers with these roles get the new rights at once.", "Save changes"));
+        if (confirmed is null) return;
+        _saving = true;
+        try
+        {
+            await RoleAdmin.UpdateManyAsync(changed.Select(r => new RolePermissionsChange(r.Id, _edits[r.Id].ToList(), r.RowVersion)).ToList());
+            Toaster.Success("Permissions saved");
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.For(ex);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

@@ -1,0 +1,332 @@
+@page "/products/{Id:int}"
+@attribute [Authorize(Policy = Permissions.MasterDataView)]
+@using StockFlow.Application.MasterData.Products
+@implements IDisposable
+@inject IProductService Products
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject IBusinessClock Clock
+@inject Toaster Toaster
+
+<PageTitle>@(_product?.Sku ?? "Product") · StockFlow</PageTitle>
+<MdStyles />
+
+@if (_error is not null)
+{
+    <PageHeader Title="Product" Breadcrumbs="_breadcrumbs" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_product is null)
+{
+    <MudSkeleton Height="48px" /><MudSkeleton Height="24px" /><MudSkeleton Height="200px" />
+}
+else
+{
+    <PageHeader Title="@($"{_product.Sku} · {_product.Name}")" StatusText="@_product.Status" Breadcrumbs="_breadcrumbs">
+        <Actions>
+            @if (_product.AllowedActions.Contains(MasterDataActions.Edit))
+            {
+                <MudButton Variant="Variant.Outlined" Href="@($"/products/{Id}/edit")">Edit</MudButton>
+            }
+            @if (_product.AllowedActions.Contains(MasterDataActions.Deactivate))
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="ToggleActiveAsync">Deactivate</MudButton>
+            }
+            @if (_product.AllowedActions.Contains(MasterDataActions.Activate))
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ToggleActiveAsync">Activate</MudButton>
+            }
+        </Actions>
+        <KeyFacts>
+            <KeyFact Label="SKU" Value="@_product.Sku" />
+            <KeyFact Label="Category" Value="@_product.CategoryPath" />
+            <KeyFact Label="Unit" Value="@_product.UnitCode" />
+            <KeyFact Label="Average cost" Value="@Fmt.Price(_product.AverageCost)" />
+            @if (_product.StockValue is not null)
+            {
+                <KeyFact Label="Total stock value" Value="@Fmt.Money(_product.StockValue)" />
+                <KeyFact Label="Total on hand" Value="@($"{Fmt.Qty(_product.TotalOnHand)} {_product.UnitCode}")" />
+            }
+            <KeyFact Label="Minimum stock" Value="@Fmt.Qty(_product.MinimumStock)" />
+            @if (_product.Barcode is not null)
+            {
+                <KeyFact Label="Barcode" Value="@_product.Barcode" />
+            }
+        </KeyFacts>
+    </PageHeader>
+
+    @if (_product.Description is not null)
+    {
+        <MudText Typo="Typo.body2" Class="sf-text-secondary mb-4 sf-preline">@_product.Description</MudText>
+    }
+
+    <MudTabs Elevation="0" ActivePanelIndex="_tabIndex" ActivePanelIndexChanged="OnTabChanged" Class="md-tabs" ApplyEffectsToContainer="true">
+        @foreach (var tab in _tabs)
+        {
+            <MudTabPanel Text="@tab.Title" ID="@tab.Key">
+                @switch (tab.Key)
+                {
+                    case "stock":
+                        @if (_stockError is not null)
+                        {
+                            <ErrorBanner Error="_stockError" OnRetry="LoadStockAsync" />
+                        }
+                        else if (_stock is null)
+                        {
+                            <MudSkeleton Height="40px" /><MudSkeleton Height="40px" />
+                        }
+                        else if (_stock.Count == 0)
+                        {
+                            <EmptyState Message="No stock in your warehouses yet. Stock arrives through receipts, opening stock and transfers." Icon="@Icons.Material.Outlined.Layers" />
+                        }
+                        else
+                        {
+                            <table class="md-table" aria-label="Stock per warehouse">
+                                <thead>
+                                    <tr>
+                                        <th>Warehouse</th>
+                                        <th class="sf-num">On hand</th>
+                                        <th class="sf-num">Reserved</th>
+                                        <th class="sf-num">Available</th>
+                                        <th class="sf-num">In transit (incoming)</th>
+                                        <th class="sf-num">Minimum</th>
+                                        <th>Low</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var s in _stock)
+                                    {
+                                        <tr>
+                                            <td>@s.WarehouseName</td>
+                                            <td class="sf-num">@Fmt.Qty(s.OnHand)</td>
+                                            <td class="sf-num">@Fmt.Qty(s.Reserved)</td>
+                                            <td class="sf-num">@Fmt.Qty(s.Available)</td>
+                                            <td class="sf-num">@Fmt.Qty(s.InTransitIncoming)</td>
+                                            <td class="sf-num">@Fmt.Qty(s.Minimum)</td>
+                                            <td>
+                                                @if (s.IsLow)
+                                                {
+                                                    <span class="md-low"><MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" Style="vertical-align:middle" /> Low · short @Fmt.Qty(s.Minimum - s.Available)</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                        break;
+                    case "movements":
+                        <MdGrid T="StockMovementDto" Load="LoadMovementsAsync" Noun="movements" UrlPrefix="m">
+                            <Columns>
+                                <TemplateColumn Title="Time" Sortable="false">
+                                    <CellTemplate>@Fmt.DateTime(context.Item.TransactionDate, Clock)</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Document" Sortable="false">
+                                    <CellTemplate>
+                                        @if (context.Item.DocumentUrl is not null)
+                                        {
+                                            <a href="@context.Item.DocumentUrl">@context.Item.DocumentNumber</a>
+                                        }
+                                        else
+                                        {
+                                            @context.Item.DocumentNumber
+                                        }
+                                    </CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Type" Sortable="false">
+                                    <CellTemplate>@context.Item.TransactionType@(context.Item.IsReversal ? " (reversal)" : "")</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Warehouse" Sortable="false"><CellTemplate>@context.Item.WarehouseName</CellTemplate></TemplateColumn>
+                                <TemplateColumn Title="In" Sortable="false" CellClass="sf-num" HeaderClass="sf-num">
+                                    <CellTemplate>@(context.Item.Quantity > 0 ? Fmt.Qty(context.Item.Quantity) : "")</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Out" Sortable="false" CellClass="sf-num" HeaderClass="sf-num">
+                                    <CellTemplate>@(context.Item.Quantity < 0 ? Fmt.Qty(-context.Item.Quantity) : "")</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Balance after" Sortable="false" CellClass="sf-num" HeaderClass="sf-num">
+                                    <CellTemplate>@Fmt.Qty(context.Item.BalanceAfter)</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="Unit cost" Sortable="false" CellClass="sf-num" HeaderClass="sf-num">
+                                    <CellTemplate>@Fmt.Price(context.Item.UnitCost)</CellTemplate>
+                                </TemplateColumn>
+                                <TemplateColumn Title="User" Sortable="false"><CellTemplate>@context.Item.UserName</CellTemplate></TemplateColumn>
+                            </Columns>
+                            <EmptyContent>
+                                <EmptyState Message="No movements yet for this product in your warehouses." Icon="@Icons.Material.Outlined.SwapVert" />
+                            </EmptyContent>
+                        </MdGrid>
+                        break;
+                    case "orders":
+                        @if (_ordersError is not null)
+                        {
+                            <ErrorBanner Error="_ordersError" OnRetry="LoadOrdersAsync" />
+                        }
+                        else if (_orders is null)
+                        {
+                            <MudSkeleton Height="40px" /><MudSkeleton Height="40px" />
+                        }
+                        else if (_orders.Count == 0)
+                        {
+                            <EmptyState Message="No open purchase or sales order lines for this product." Icon="@Icons.Material.Outlined.ReceiptLong" />
+                        }
+                        else
+                        {
+                            <table class="md-table" aria-label="Open order lines">
+                                <thead>
+                                    <tr>
+                                        <th>Document</th>
+                                        <th>Type</th>
+                                        <th>Order date</th>
+                                        <th>Partner</th>
+                                        <th>Warehouse</th>
+                                        <th>Status</th>
+                                        <th class="sf-num">Ordered</th>
+                                        <th class="sf-num">Received / dispatched</th>
+                                        <th class="sf-num">Outstanding</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var o in _orders)
+                                    {
+                                        <tr>
+                                            <td><a href="@o.DocumentUrl">@o.DocumentNumber</a></td>
+                                            <td>@o.Kind</td>
+                                            <td>@Fmt.Date(o.OrderDate)</td>
+                                            <td>@o.PartnerName</td>
+                                            <td>@o.WarehouseName</td>
+                                            <td><StatusBadge Text="@o.Status" /></td>
+                                            <td class="sf-num">@Fmt.Qty(o.Ordered)</td>
+                                            <td class="sf-num">@Fmt.Qty(o.Completed)</td>
+                                            <td class="sf-num">@Fmt.Qty(o.Outstanding)</td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        }
+                        break;
+                    case "history":
+                        <HistoryTimeline @ref="_history" EntityType="Product" EntityId="@Id.ToString()" />
+                        break;
+                }
+            </MudTabPanel>
+        }
+    </MudTabs>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private sealed record Tab(string Key, string Title);
+
+    private ProductDto? _product;
+    private Exception? _error;
+    private List<Tab> _tabs = [];
+    private int _tabIndex;
+    private IReadOnlyList<ProductStockRowDto>? _stock;
+    private Exception? _stockError;
+    private IReadOnlyList<OpenOrderLineDto>? _orders;
+    private Exception? _ordersError;
+    private HistoryTimeline? _history;
+    private List<BreadcrumbItem> _breadcrumbs = [new("Catalog", null, disabled: true), new("Products", "/products")];
+    private int _loadedId;
+
+    protected override void OnInitialized()
+    {
+        _tabs = [];
+        if (CurrentUser.HasPermission(Permissions.InventoryView))
+        {
+            _tabs.Add(new("stock", "Stock"));
+            _tabs.Add(new("movements", "Movements"));
+        }
+        if (CurrentUser.HasPermission(Permissions.PurchaseOrdersView) || CurrentUser.HasPermission(Permissions.SalesOrdersView))
+            _tabs.Add(new("orders", "Open orders"));
+        _tabs.Add(new("history", "History"));
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        ReadTab();
+        await LoadAsync();
+    }
+
+    private void ReadTab()
+    {
+        var key = UrlState.Get(Navigation, "tab");
+        var index = _tabs.FindIndex(t => t.Key == key);
+        _tabIndex = index < 0 ? 0 : index;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var before = _tabIndex;
+        ReadTab();
+        if (before != _tabIndex) _ = InvokeAsync(async () => { await LoadTabAsync(); StateHasChanged(); });
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _product = await Products.GetAsync(Id);
+            _breadcrumbs = [new("Catalog", null, disabled: true), new("Products", "/products"), new(_product.Sku, null, disabled: true)];
+            _stock = null;
+            _orders = null;
+            await LoadTabAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private async Task OnTabChanged(int index)
+    {
+        _tabIndex = index;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["tab"] = index == 0 ? null : _tabs[index].Key, ["mpage"] = null, ["mpageSize"] = null });
+        await LoadTabAsync();
+    }
+
+    private Task LoadTabAsync() => _tabs.ElementAtOrDefault(_tabIndex)?.Key switch
+    {
+        "stock" when _stock is null => LoadStockAsync(),
+        "orders" when _orders is null => LoadOrdersAsync(),
+        _ => Task.CompletedTask,
+    };
+
+    private async Task LoadStockAsync()
+    {
+        _stockError = null;
+        try { _stock = await Products.GetStockAsync(Id); }
+        catch (Exception ex) { _stockError = ex; }
+    }
+
+    private async Task LoadOrdersAsync()
+    {
+        _ordersError = null;
+        try { _orders = await Products.GetOpenOrdersAsync(Id); }
+        catch (Exception ex) { _ordersError = ex; }
+    }
+
+    private Task<PagedResult<StockMovementDto>> LoadMovementsAsync(PageRequest request, CancellationToken ct) =>
+        Products.GetMovementsAsync(Id, request, ct);
+
+    private async Task ToggleActiveAsync()
+    {
+        if (_product is null) return;
+        var product = _product;
+        var changed = await ActivationFlow.ToggleAsync(Dialogs, product.IsActive, $"Product {product.Sku}",
+            () => Products.CheckDeactivationAsync(Id),
+            async () => _product = await Products.DeactivateAsync(Id, product.RowVersion),
+            async () => _product = await Products.ActivateAsync(Id, product.RowVersion));
+        if (!changed) return;
+        Toaster.Success($"Product {product.Sku} {(product.IsActive ? "deactivated" : "activated")}");
+        if (_history is not null) await _history.LoadAsync();
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

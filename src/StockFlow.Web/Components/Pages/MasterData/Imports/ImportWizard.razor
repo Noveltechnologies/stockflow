@@ -1,0 +1,331 @@
+@page "/imports"
+@attribute [Authorize(Policy = Permissions.ImportRun)]
+@using StockFlow.Application.Imports
+@inject IImportService Imports
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject IJSRuntime JS
+@inject Toaster Toaster
+@inject ILogger<ImportWizard> Logger
+
+<PageTitle>Import data · StockFlow</PageTitle>
+<MdStyles />
+
+<PageHeader Title="Import data" Breadcrumbs="_breadcrumbs" />
+
+<div class="md-steps" aria-label="Import steps">
+    @foreach (var (step, label) in Steps)
+    {
+        <span class="@StepClass(step)">@((int)step + 1). @label</span>
+    }
+</div>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_entities is null)
+{
+    <MudSkeleton Height="44px" /><MudSkeleton Height="44px" /><MudSkeleton Height="44px" />
+}
+else
+{
+    @switch (_step)
+    {
+        case Step.Choose:
+            <MudPaper Class="sf-card" Elevation="0">
+                <div class="pa-4 sf-text-secondary">Import in this order so references resolve: categories and units before products, products and warehouses before opening stock. Files are UTF-8 CSV, up to 10 MB and 10,000 rows. Nothing is saved until you confirm.</div>
+                <div class="md-entity-list" role="radiogroup" aria-label="What to import">
+                    @foreach (var (e, i) in _entities.Select((e, i) => (e, i)))
+                    {
+                        var allowed = CurrentUser.HasPermission(e.Permission);
+                        <div class="@($"md-entity {(_selected?.Slug == e.Slug ? "md-entity--selected" : "")} {(allowed ? "" : "md-entity--disabled")}")"
+                             role="radio" aria-checked="@(_selected?.Slug == e.Slug)" tabindex="@(allowed ? 0 : -1)"
+                             @onclick="() => Select(e)" @onkeydown="@(k => { if (k.Key is "Enter" or " ") Select(e); })">
+                            <span class="md-entity-order">@(i + 1)</span>
+                            <div class="md-entity-main">
+                                <div><strong>@e.Title</strong>
+                                    @if (!e.CommitAvailable)
+                                    {
+                                        <span class="sf-caption sf-text-secondary"> · check only for now</span>
+                                    }
+                                    @if (!allowed)
+                                    {
+                                        <span class="sf-caption sf-text-secondary"> · needs @e.Permission</span>
+                                    }
+                                </div>
+                                <div class="md-entity-columns">Columns: @string.Join(", ", e.Columns.Select(c => e.RequiredColumns.Contains(c) ? c + "*" : c))</div>
+                            </div>
+                            <span @onclick:stopPropagation="true">
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" Disabled="!allowed"
+                                           StartIcon="@Icons.Material.Outlined.Download" OnClick="() => DownloadTemplateAsync(e)">Download template</MudButton>
+                            </span>
+                        </div>
+                    }
+                </div>
+            </MudPaper>
+            <div class="md-form-actions">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Disabled="_selected is null" OnClick="() => Go(Step.Upload)">Next</MudButton>
+            </div>
+            break;
+
+        case Step.Upload:
+            <MudPaper Class="sf-card pa-6" Elevation="0">
+                <h2 class="sf-section-title">Upload @_selected?.Title.ToLowerInvariant() file</h2>
+                <p class="sf-text-secondary">Use the template's header row. Required columns: @string.Join(", ", _selected?.RequiredColumns ?? []).</p>
+                <label class="sf-text-secondary" for="import-file">CSV file</label>
+                <div class="mt-1"><InputFile id="import-file" accept=".csv,text/csv" OnChange="OnFileChosen" /></div>
+                @if (_fileName is not null)
+                {
+                    <div class="mt-3">@_fileName <span class="sf-text-secondary">· @FormatSize(_content?.Length ?? 0)</span></div>
+                }
+                @if (_uploadError is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_uploadError</MudAlert>
+                }
+            </MudPaper>
+            <div class="md-form-actions">
+                <MudButton Variant="Variant.Outlined" OnClick="() => Go(Step.Choose)" Disabled="_busy">Back</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Disabled="@(_content is null || _busy)" OnClick="DryRunAsync">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    }
+                    Check file
+                </MudButton>
+            </div>
+            break;
+
+        case Step.Review:
+            var r = _dryRun!;
+            <MudPaper Class="sf-card pa-6" Elevation="0">
+                <div class="md-counts">
+                    <div><div class="md-detail-label">Rows in file</div><div class="md-count-value">@r.TotalRows.ToString("N0")</div></div>
+                    <div><div class="md-detail-label">Ready to add</div><div class="md-count-value">@r.RowsToAdd.ToString("N0")</div></div>
+                    <div><div class="md-detail-label">Rows with errors</div><div class="md-count-value" style="@(r.RowsWithErrors > 0 ? "color:var(--sf-error)" : "")">@r.RowsWithErrors.ToString("N0")</div></div>
+                </div>
+                @if (r.Errors.Count == 0)
+                {
+                    @if (r.CanCommit)
+                    {
+                        <MudAlert Severity="Severity.Success" Dense="true">No problems found. Import adds @r.RowsToAdd.ToString("N0") records in one step.</MudAlert>
+                    }
+                    else if (_selected?.CommitAvailable == false)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">The file is valid. Importing @_selected.Title.ToLowerInvariant() isn't available yet; it will post stock through opening-stock adjustments.</MudAlert>
+                    }
+                    else
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true">The file has no rows to import.</MudAlert>
+                    }
+                }
+                else
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">Fix these rows in your file and upload it again. Nothing has been saved.</MudAlert>
+                    <div class="mb-2">
+                        <MudButton Variant="Variant.Outlined" Size="Size.Small" StartIcon="@Icons.Material.Outlined.Download" OnClick="DownloadErrorsAsync">Download errors CSV</MudButton>
+                        @if (r.Errors.Count > ShownErrors)
+                        {
+                            <span class="sf-caption sf-text-secondary ml-2">Showing the first @ShownErrors of @r.Errors.Count.ToString("N0") errors.</span>
+                        }
+                    </div>
+                    <table class="md-table" aria-label="Row errors">
+                        <thead><tr><th style="width:80px">Row</th><th style="width:180px">Column</th><th>Problem</th></tr></thead>
+                        <tbody>
+                            @foreach (var e in r.Errors.Take(ShownErrors))
+                            {
+                                <tr><td>@(e.Row == 0 ? "File" : e.Row.ToString())</td><td>@e.Column</td><td>@e.Message</td></tr>
+                            }
+                        </tbody>
+                    </table>
+                }
+            </MudPaper>
+            <div class="md-form-actions">
+                <MudButton Variant="Variant.Outlined" OnClick="StartOver" Disabled="_busy">Upload another file</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Disabled="@(!r.CanCommit || _busy)" OnClick="CommitAsync">
+                    @if (_busy)
+                    {
+                        <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                    }
+                    Import @r.RowsToAdd.ToString("N0") records
+                </MudButton>
+            </div>
+            break;
+
+        case Step.Done:
+            <MudPaper Class="sf-card pa-6" Elevation="0">
+                <MudAlert Severity="Severity.Success">Imported @_result!.Created.ToString("N0") @_selected!.Title.ToLowerInvariant().</MudAlert>
+                <div class="md-form-actions">
+                    <MudButton Variant="Variant.Outlined" OnClick="RestartAll">Import more</MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="@_result!.ListUrl">Go to @_selected!.Title.ToLowerInvariant()</MudButton>
+                </div>
+            </MudPaper>
+            break;
+    }
+}
+
+@code {
+    private enum Step { Choose, Upload, Review, Done }
+
+    private static readonly (Step, string)[] Steps = [(Step.Choose, "Choose data"), (Step.Upload, "Upload file"), (Step.Review, "Check"), (Step.Done, "Done")];
+    private const long MaxBytes = 10 * 1024 * 1024;
+    private const int ShownErrors = 200;
+
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Administration", null, disabled: true), new("Import data", "/imports")];
+    private IReadOnlyList<ImportEntityInfo>? _entities;
+    private Exception? _loadError;
+    private ImportEntityInfo? _selected;
+    private Step _step = Step.Choose;
+    private string? _fileName;
+    private byte[]? _content;
+    private string? _uploadError;
+    private ImportDryRunResultDto? _dryRun;
+    private ImportCommitResultDto? _result;
+    private bool _busy;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _entities = await Imports.GetEntitiesAsync();
+            var wanted = UrlState.Get(Navigation, "entity");
+            if (wanted is not null && _entities.FirstOrDefault(e => e.Slug == wanted) is { } e && CurrentUser.HasPermission(e.Permission))
+                _selected = e;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private string StepClass(Step step) => step == _step ? "md-step md-step--active" : step < _step ? "md-step md-step--done" : "md-step";
+
+    private void Select(ImportEntityInfo entity)
+    {
+        if (!CurrentUser.HasPermission(entity.Permission)) return;
+        _selected = entity;
+        UrlState.Set(Navigation, "entity", entity.Slug);
+    }
+
+    private void Go(Step step) => _step = step;
+
+    private async Task DownloadTemplateAsync(ImportEntityInfo entity)
+    {
+        try
+        {
+            await FileDownload.SaveAsync(JS, await Imports.GetTemplateAsync(entity.Slug));
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ErrorMessages.For(ex));
+        }
+    }
+
+    private async Task OnFileChosen(InputFileChangeEventArgs args)
+    {
+        var file = args.FileCount > 0 ? args.File : null;
+        _uploadError = null;
+        _content = null;
+        _fileName = null;
+        if (file is null) return;
+        if (file.Size > MaxBytes)
+        {
+            _uploadError = "The file is larger than 10 MB. Split it into smaller files.";
+            return;
+        }
+        try
+        {
+            await using var stream = file.OpenReadStream(MaxBytes);
+            using var memory = new MemoryStream();
+            await stream.CopyToAsync(memory);
+            _content = memory.ToArray();
+            _fileName = file.Name;
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Import upload failed");
+            _uploadError = "The file couldn't be read. Try again.";
+        }
+    }
+
+    private async Task DryRunAsync()
+    {
+        if (_selected is null || _content is null) return;
+        _busy = true;
+        _uploadError = null;
+        try
+        {
+            _dryRun = await Imports.DryRunAsync(_selected.Slug, _content);
+            _step = Step.Review;
+        }
+        catch (Exception ex)
+        {
+            _uploadError = ErrorMessages.For(ex);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CommitAsync()
+    {
+        if (_selected is null || _content is null || _dryRun is null) return;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions(
+            $"Import {_selected.Title.ToLowerInvariant()}?",
+            $"This adds {_dryRun.RowsToAdd:N0} records. You can deactivate records later but imports can't be undone.",
+            $"Import {_dryRun.RowsToAdd:N0} records"));
+        if (confirmed is null) return;
+        _busy = true;
+        try
+        {
+            _result = await Imports.CommitAsync(_selected.Slug, _content);
+            Toaster.Success($"Imported {_result.Created:N0} {_selected.Title.ToLowerInvariant()}");
+            _step = Step.Done;
+        }
+        catch (Exception ex)
+        {
+            // The data changed since the check (e.g. someone added the same code): show the new row errors.
+            Toaster.Error(ErrorMessages.For(ex));
+            try { _dryRun = await Imports.DryRunAsync(_selected.Slug, _content); } catch (Exception again) { Logger.LogWarning(again, "Re-check after a failed import failed"); }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DownloadErrorsAsync()
+    {
+        if (_selected is null || _dryRun is null) return;
+        try
+        {
+            await FileDownload.SaveAsync(JS, await Imports.GetErrorFileAsync(_selected.Slug, _dryRun.Errors));
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ErrorMessages.For(ex));
+        }
+    }
+
+    private void StartOver()
+    {
+        _content = null;
+        _fileName = null;
+        _dryRun = null;
+        _step = Step.Upload;
+    }
+
+    private void RestartAll()
+    {
+        StartOver();
+        _result = null;
+        _step = Step.Choose;
+    }
+
+    private static string FormatSize(long bytes) => bytes < 1024 ? $"{bytes} B" : bytes < 1024 * 1024 ? $"{bytes / 1024.0:N0} KB" : $"{bytes / 1024.0 / 1024.0:N1} MB";
+}

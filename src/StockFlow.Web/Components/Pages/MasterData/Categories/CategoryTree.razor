@@ -1,0 +1,247 @@
+@page "/categories"
+@attribute [Authorize(Policy = Permissions.MasterDataView)]
+@using StockFlow.Application.MasterData.Categories
+@inject ICategoryService Categories
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+
+<PageTitle>Categories · StockFlow</PageTitle>
+<MdStyles />
+
+<PageHeader Title="Categories" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (CanManage)
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => StartAdd(null)" Disabled="_editing is not null">Add category</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<div class="md-filters">
+    <MudSwitch T="bool" Value="_showInactive" ValueChanged="OnShowInactiveChanged" Color="Color.Primary" Label="Show inactive" />
+    <span class="sf-caption sf-text-secondary">Two levels: top-level categories and their sub-categories. Product counts include active products only.</span>
+</div>
+
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_items is null)
+{
+    <MudSkeleton Height="44px" /><MudSkeleton Height="44px" /><MudSkeleton Height="44px" />
+}
+else
+{
+    <MudPaper Class="sf-card md-tree" Elevation="0">
+        @if (_editing is { ParentId: null, CategoryId: null })
+        {
+            @EditRow(null)
+        }
+        @if (_items.Count == 0 && _editing is null)
+        {
+            <EmptyState Message="Categories group products in two levels, e.g. Fasteners › Bolts. Add the first one or import a CSV file." Icon="@Icons.Material.Outlined.Category">
+                <Action>
+                    @if (CanManage)
+                    {
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="() => StartAdd(null)">Add category</MudButton>
+                    }
+                </Action>
+            </EmptyState>
+        }
+        @foreach (var root in Roots)
+        {
+            @if (_editing?.CategoryId == root.CategoryId)
+            {
+                @EditRow(root)
+            }
+            else
+            {
+                <div class="md-tree-row">
+                    <div class="md-tree-name md-tree-name--root">
+                        <MudIcon Icon="@Icons.Material.Outlined.FolderOpen" Size="Size.Small" Class="md-muted" />
+                        <span>@root.Name</span>
+                        @if (!root.IsActive)
+                        {
+                            <StatusBadge Text="Inactive" />
+                        }
+                    </div>
+                    <span class="md-tree-count" title="Active products in this category and its sub-categories">@ProductsText(TotalCount(root))</span>
+                    <div class="md-tree-actions">
+                        @if (CanManage)
+                        {
+                            @if (root.IsActive)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" OnClick="() => StartAdd(root.CategoryId)" Disabled="_editing is not null">Add sub-category</MudButton>
+                            }
+                            <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => StartRename(root)" Disabled="_editing is not null">Rename</MudButton>
+                            <MudButton Size="Size.Small" Variant="Variant.Text" Color="@(root.IsActive ? Color.Error : Color.Primary)" OnClick="() => ToggleAsync(root)" Disabled="_editing is not null">
+                                @(root.IsActive ? "Deactivate" : "Activate")
+                            </MudButton>
+                        }
+                    </div>
+                </div>
+            }
+            @foreach (var child in ChildrenOf(root))
+            {
+                @if (_editing?.CategoryId == child.CategoryId)
+                {
+                    @EditRow(child)
+                }
+                else
+                {
+                    <div class="md-tree-row md-tree-row--child">
+                        <div class="md-tree-name">
+                            <span>@child.Name</span>
+                            @if (!child.IsActive)
+                            {
+                                <StatusBadge Text="Inactive" />
+                            }
+                        </div>
+                        <span class="md-tree-count">
+                            <a href="@($"/products?categoryId={child.CategoryId}")">@ProductsText(child.ProductCount)</a>
+                        </span>
+                        <div class="md-tree-actions">
+                            @if (CanManage)
+                            {
+                                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="() => StartRename(child)" Disabled="_editing is not null">Rename</MudButton>
+                                <MudButton Size="Size.Small" Variant="Variant.Text" Color="@(child.IsActive ? Color.Error : Color.Primary)" OnClick="() => ToggleAsync(child)" Disabled="_editing is not null">
+                                    @(child.IsActive ? "Deactivate" : "Activate")
+                                </MudButton>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+            @if (_editing is { CategoryId: null } add && add.ParentId == root.CategoryId)
+            {
+                @EditRow(null)
+            }
+        }
+    </MudPaper>
+}
+
+@code {
+    private sealed class EditState
+    {
+        public int? CategoryId { get; init; }
+        public int? ParentId { get; init; }
+        public string? Name { get; set; }
+        public byte[]? RowVersion { get; init; }
+        public string? Error { get; set; }
+        public bool Saving { get; set; }
+    }
+
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Catalog", null, disabled: true), new("Categories", "/categories")];
+    private IReadOnlyList<CategoryDto>? _items;
+    private Exception? _error;
+    private EditState? _editing;
+    private bool _showInactive;
+
+    private bool CanManage => CurrentUser.HasPermission(Permissions.ProductsManage);
+    private IEnumerable<CategoryDto> Roots => (_items ?? []).Where(c => c.ParentCategoryId is null);
+    private IEnumerable<CategoryDto> ChildrenOf(CategoryDto root) => (_items ?? []).Where(c => c.ParentCategoryId == root.CategoryId);
+    private int TotalCount(CategoryDto root) => root.ProductCount + ChildrenOf(root).Sum(c => c.ProductCount);
+    private static string ProductsText(int n) => n == 1 ? "1 product" : $"{n:N0} products";
+
+    protected override async Task OnInitializedAsync()
+    {
+        _showInactive = UrlState.Get(Navigation, "inactive") == "true";
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _items = await Categories.ListAsync(includeInactive: _showInactive);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private async Task OnShowInactiveChanged(bool value)
+    {
+        _showInactive = value;
+        UrlState.Set(Navigation, "inactive", value ? "true" : null);
+        await LoadAsync();
+    }
+
+    private void StartAdd(int? parentId) => _editing = new EditState { ParentId = parentId };
+
+    private void StartRename(CategoryDto c) =>
+        _editing = new EditState { CategoryId = c.CategoryId, ParentId = c.ParentCategoryId, Name = c.Name, RowVersion = c.RowVersion };
+
+    private void CancelEdit() => _editing = null;
+
+    private async Task SaveEditAsync()
+    {
+        if (_editing is null) return;
+        var edit = _editing;
+        if (string.IsNullOrWhiteSpace(edit.Name))
+        {
+            edit.Error = "Name is required.";
+            return;
+        }
+        edit.Saving = true;
+        edit.Error = null;
+        try
+        {
+            var request = new CategorySaveRequest(edit.Name, edit.ParentId, edit.RowVersion);
+            var saved = edit.CategoryId is { } id ? await Categories.UpdateAsync(id, request) : await Categories.CreateAsync(request);
+            Toaster.Success(edit.CategoryId is null ? $"Category {saved.Path} added" : $"Category {saved.Path} renamed");
+            _editing = null;
+            await LoadAsync();
+        }
+        catch (Exception ex)
+        {
+            var fields = ErrorMessages.FieldErrors(ex);
+            edit.Error = fields.Count > 0 ? string.Join(" ", fields.SelectMany(f => f.Value)) : ErrorMessages.For(ex);
+        }
+        finally
+        {
+            edit.Saving = false;
+        }
+    }
+
+    private async Task OnEditKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await SaveEditAsync();
+        else if (e.Key == "Escape") CancelEdit();
+    }
+
+    private async Task ToggleAsync(CategoryDto c)
+    {
+        var changed = await ActivationFlow.ToggleAsync(Dialogs, c.IsActive, $"Category {c.Path}",
+            () => Categories.CheckDeactivationAsync(c.CategoryId),
+            () => Categories.DeactivateAsync(c.CategoryId, c.RowVersion),
+            () => Categories.ActivateAsync(c.CategoryId, c.RowVersion));
+        if (!changed) return;
+        Toaster.Success($"Category {c.Path} {(c.IsActive ? "deactivated" : "activated")}");
+        await LoadAsync();
+    }
+
+    private RenderFragment EditRow(CategoryDto? existing) => __builder =>
+    {
+        var edit = _editing!;
+        var isChild = edit.ParentId is not null;
+        <div class="@($"md-tree-row md-tree-row--add {(isChild ? "md-tree-row--child" : "")}")">
+            <div class="md-tree-name md-inline-input">
+                <MudTextField T="string" @bind-Value="edit.Name" Placeholder="@(isChild ? "Sub-category name" : "Category name")"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="100" AutoFocus="true" Immediate="true"
+                              Error="@(edit.Error is not null)" ErrorText="@edit.Error" OnKeyDown="OnEditKeyDown"
+                              aria-label="@(existing is null ? "New category name" : $"New name for {existing.Name}")" />
+            </div>
+            <div class="md-tree-actions">
+                <MudButton Size="Size.Small" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveEditAsync" Disabled="edit.Saving">
+                    @(existing is null ? "Add" : "Save")
+                </MudButton>
+                <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="CancelEdit" Disabled="edit.Saving">Cancel</MudButton>
+            </div>
+        </div>
+    };
+}

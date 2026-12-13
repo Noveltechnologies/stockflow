@@ -1,0 +1,301 @@
+@page "/products/new"
+@page "/products/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.ProductsManage)]
+@using StockFlow.Application.MasterData.Categories
+@using StockFlow.Application.MasterData.Products
+@using StockFlow.Application.MasterData.Units
+@using StockFlow.Application.Settings
+@inject IProductService Products
+@inject ICategoryService Categories
+@inject IUnitOfMeasureService Units
+@inject ISettingsServiceAccessor Settings
+@inject NavigationManager Navigation
+@inject Toaster Toaster
+
+<PageTitle>@(IsNew ? "New product" : $"Edit {_original?.Sku}") · StockFlow</PageTitle>
+<MdStyles />
+<UnsavedChangesLock IsDirty="IsDirty" />
+
+<PageHeader Title="@(IsNew ? "New product" : $"Edit {_original?.Sku}")" Breadcrumbs="_breadcrumbs" />
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_loading)
+{
+    <MudSkeleton Height="40px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" />
+}
+else
+{
+    @if (_errors.Summary is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true" Class="mb-4">@_errors.Summary</MudAlert>
+    }
+    @if (_saveError is not null)
+    {
+        <ErrorBanner Error="_saveError" OnReload="ReloadAfterConflict" />
+    }
+    <div class="md-form">
+        <MudPaper Class="sf-card" Elevation="0">
+            <h2 class="sf-section-title">Product</h2>
+            <div class="md-fields">
+                <div class="md-span-2">
+                    <MudTextField T="string" Value="_model.Sku" ValueChanged="OnSkuChanged" Label="SKU" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Required="true" MaxLength="50" Immediate="true" ReadOnly="SkuLocked" Disabled="SkuLocked"
+                                  Error="@_errors.Has("sku")" ErrorText="@_errors.For("sku")"
+                                  HelperText="@(SkuLocked ? null : "Letters A–Z, digits 0–9, hyphen, underscore and dot; stored in upper case.")"
+                                  Adornment="@(SkuLocked ? Adornment.End : Adornment.None)" AdornmentIcon="@Icons.Material.Outlined.Lock"
+                                  AdornmentAriaLabel="Locked after the first transaction"
+                                  Validation="@(new Func<string?, string?>(ValidateSku))" />
+                    @if (SkuLocked)
+                    {
+                        <MudTooltip Text="The SKU can't change after the product's first transaction.">
+                            <span class="sf-caption md-lock"><MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" Style="vertical-align:middle" /> Locked after the first transaction</span>
+                        </MudTooltip>
+                    }
+                </div>
+                <div class="md-span-2">
+                    <MudTextField T="string" @bind-Value="_model.Name" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Required="true" RequiredError="Name is required." MaxLength="200" Counter="200" Immediate="true"
+                                  Error="@_errors.Has("name")" ErrorText="@_errors.For("name")" />
+                </div>
+                <div class="md-span-2">
+                    <MudSelect T="int?" @bind-Value="_model.CategoryId" Label="Category" Variant="Variant.Outlined" Margin="Margin.Dense"
+                               Required="true" RequiredError="Category is required." AnchorOrigin="Origin.BottomLeft"
+                               Error="@_errors.Has("categoryId")" ErrorText="@_errors.For("categoryId")"
+                               ToStringFunc="CategoryText">
+                        @foreach (var c in _categoryOptions)
+                        {
+                            <MudSelectItem T="int?" Value="c.CategoryId">
+                                <span style="@(c.Level == 2 ? "padding-left:16px" : "font-weight:600")">@c.Name</span>
+                            </MudSelectItem>
+                        }
+                    </MudSelect>
+                </div>
+                <div>
+                    <MudSelect T="int?" Value="_model.UnitOfMeasureId" ValueChanged="OnUnitChanged" Label="Unit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                               Required="true" RequiredError="Unit is required." ReadOnly="UnitLocked" Disabled="UnitLocked"
+                               Error="@_errors.Has("unitOfMeasureId")" ErrorText="@_errors.For("unitOfMeasureId")"
+                               Adornment="@(UnitLocked ? Adornment.End : Adornment.None)" AdornmentIcon="@Icons.Material.Outlined.Lock"
+                               ToStringFunc="UnitText">
+                        @foreach (var u in _unitOptions)
+                        {
+                            <MudSelectItem T="int?" Value="u.UnitOfMeasureId">@u.Code · @u.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    @if (UnitLocked)
+                    {
+                        <MudTooltip Text="The unit can't change after the product's first transaction.">
+                            <span class="sf-caption md-lock"><MudIcon Icon="@Icons.Material.Outlined.Lock" Size="Size.Small" Style="vertical-align:middle" /> Locked after the first transaction</span>
+                        </MudTooltip>
+                    }
+                </div>
+                <div>
+                    <MudTextField T="string" @bind-Value="_model.Barcode" Label="Barcode" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  MaxLength="50" Error="@_errors.Has("barcode")" ErrorText="@_errors.For("barcode")" HelperText="Optional, unique" />
+                </div>
+                <div class="md-span-2">
+                    <MudTextField T="string" @bind-Value="_model.Description" Label="Description" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Lines="4" MaxLength="2000" Counter="2000" Immediate="true"
+                                  Error="@_errors.Has("description")" ErrorText="@_errors.For("description")" />
+                </div>
+            </div>
+        </MudPaper>
+
+        <MudPaper Class="sf-card" Elevation="0">
+            <h2 class="sf-section-title">Stock and prices</h2>
+            <div class="md-fields">
+                <div class="md-span-2">
+                    <QuantityInput @bind-Value="_model.MinimumStock" Label="Minimum stock" AllowZero="true" AllowDecimal="SelectedUnitAllowsDecimal"
+                                   Unit="@SelectedUnit?.Code" />
+                    @if (_errors.For("minimumStock") is { } minError)
+                    {
+                        <div class="sf-field-error">@minError</div>
+                    }
+                    <div class="sf-caption sf-text-secondary mt-1">0 or more. Low stock is flagged per warehouse when available drops below it.</div>
+                </div>
+                <div>
+                    <MoneyInput @bind-Value="_model.DefaultPurchasePrice" Label="Default purchase price" Currency="@_currency" />
+                    @if (_errors.For("defaultPurchasePrice") is { } ppError)
+                    {
+                        <div class="sf-field-error">@ppError</div>
+                    }
+                </div>
+                <div>
+                    <MoneyInput @bind-Value="_model.DefaultSalesPrice" Label="Default sales price" Currency="@_currency" />
+                    @if (_errors.For("defaultSalesPrice") is { } spError)
+                    {
+                        <div class="sf-field-error">@spError</div>
+                    }
+                </div>
+            </div>
+            @if (!IsNew && _original is not null)
+            {
+                <div class="sf-caption sf-text-secondary mt-4">Average cost @Fmt.Price(_original.AverageCost) is set by postings and can't be edited.</div>
+            }
+        </MudPaper>
+    </div>
+
+    <div class="md-form-actions">
+        <MudButton Variant="Variant.Outlined" OnClick="Cancel" Disabled="_saving">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync" Disabled="_saving">
+            @if (_saving)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            @(IsNew ? "Create product" : "Save")
+        </MudButton>
+    </div>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class Model
+    {
+        public string? Sku { get; set; }
+        public string? Name { get; set; }
+        public int? CategoryId { get; set; }
+        public int? UnitOfMeasureId { get; set; }
+        public string? Barcode { get; set; }
+        public decimal? MinimumStock { get; set; } = 0m;
+        public decimal? DefaultPurchasePrice { get; set; }
+        public decimal? DefaultSalesPrice { get; set; }
+        public string? Description { get; set; }
+
+        public string Snapshot() => $"{Sku}|{Name}|{CategoryId}|{UnitOfMeasureId}|{Barcode}|{MinimumStock}|{DefaultPurchasePrice}|{DefaultSalesPrice}|{Description}";
+    }
+
+    private bool IsNew => Id is null;
+    private Model _model = new();
+    private string _snapshot = "";
+    private ProductDto? _original;
+    private List<CategoryOptionDto> _categoryOptions = [];
+    private List<UnitOptionDto> _unitOptions = [];
+    private string? _currency;
+    private bool _loading = true;
+    private bool _saving;
+    private bool _saved;
+    private Exception? _loadError;
+    private Exception? _saveError;
+    private readonly FormErrors _errors = new();
+    private List<BreadcrumbItem> _breadcrumbs = [];
+
+    private bool SkuLocked => _original?.HasTransactions == true;
+    private bool UnitLocked => _original?.HasTransactions == true;
+    private bool IsDirty => !_loading && !_saved && _model.Snapshot() != _snapshot;
+    private UnitOptionDto? SelectedUnit => _unitOptions.FirstOrDefault(u => u.UnitOfMeasureId == _model.UnitOfMeasureId);
+    private bool SelectedUnitAllowsDecimal => SelectedUnit?.AllowsDecimal ?? true;
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            var categories = await Categories.GetActiveOptionsAsync();
+            var units = await Units.GetActiveOptionsAsync();
+            _categoryOptions = categories.ToList();
+            _unitOptions = units.ToList();
+            _currency = (await Settings.TryGetAsync())?.CurrencyCode;
+            if (Id is { } id)
+            {
+                _original = await Products.GetAsync(id);
+                _model = new Model
+                {
+                    Sku = _original.Sku, Name = _original.Name, CategoryId = _original.CategoryId, UnitOfMeasureId = _original.UnitOfMeasureId,
+                    Barcode = _original.Barcode, MinimumStock = _original.MinimumStock, DefaultPurchasePrice = _original.DefaultPurchasePrice,
+                    DefaultSalesPrice = _original.DefaultSalesPrice, Description = _original.Description,
+                };
+                // Keep the current (possibly inactive) category and unit selectable for an existing product.
+                if (_categoryOptions.All(c => c.CategoryId != _original.CategoryId))
+                    _categoryOptions.Insert(0, new CategoryOptionDto(_original.CategoryId, _original.CategoryPath + " (inactive)", null, _original.CategoryPath, 1));
+                if (_unitOptions.All(u => u.UnitOfMeasureId != _original.UnitOfMeasureId))
+                    _unitOptions.Insert(0, new UnitOptionDto(_original.UnitOfMeasureId, _original.UnitCode, "(inactive)", _original.AllowsDecimal));
+                _breadcrumbs = [new("Catalog", null, disabled: true), new("Products", "/products"), new(_original.Sku, $"/products/{id}"), new("Edit", null, disabled: true)];
+            }
+            else
+            {
+                _original = null;
+                _model = new Model();
+                _breadcrumbs = [new("Catalog", null, disabled: true), new("Products", "/products"), new("New product", null, disabled: true)];
+            }
+            _snapshot = _model.Snapshot();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void OnSkuChanged(string? value)
+    {
+        _model.Sku = value?.ToUpperInvariant();
+        _errors.Clear("sku");
+    }
+
+    private void OnUnitChanged(int? value)
+    {
+        _model.UnitOfMeasureId = value;
+        _errors.Clear("unitOfMeasureId");
+    }
+
+    private static string? ValidateSku(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "SKU is required.";
+        var sku = MasterDataRules.NormalizeSku(value);
+        return MasterDataRules.IsValidSku(sku) ? null : "Use only letters A–Z, digits 0–9, hyphen, underscore and dot (up to 50).";
+    }
+
+    private string CategoryText(int? id) =>
+        id is null ? "" : _categoryOptions.FirstOrDefault(c => c.CategoryId == id)?.Path ?? "";
+
+    private string UnitText(int? id) =>
+        id is null ? "" : _unitOptions.FirstOrDefault(u => u.UnitOfMeasureId == id) is { } u ? $"{u.Code} · {u.Name}" : "";
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _errors.Clear();
+        _saveError = null;
+        var request = new ProductSaveRequest
+        {
+            Sku = _model.Sku, Name = _model.Name, CategoryId = _model.CategoryId ?? 0, UnitOfMeasureId = _model.UnitOfMeasureId ?? 0,
+            Barcode = _model.Barcode, MinimumStock = _model.MinimumStock ?? 0m, DefaultPurchasePrice = _model.DefaultPurchasePrice,
+            DefaultSalesPrice = _model.DefaultSalesPrice, Description = _model.Description, RowVersion = _original?.RowVersion,
+        };
+        try
+        {
+            var saved = IsNew ? await Products.CreateAsync(request) : await Products.UpdateAsync(Id!.Value, request);
+            _saved = true;
+            Toaster.Success(IsNew ? $"Product {saved.Sku} created" : $"Product {saved.Sku} saved");
+            Navigation.NavigateTo($"/products/{saved.ProductId}");
+        }
+        catch (Exception ex)
+        {
+            if (ErrorMessages.IsVersionConflict(ex) || ErrorMessages.CodeOf(ex) is "not_found" or "forbidden" or "server_error")
+                _saveError = ex;
+            else
+                _errors.Set(ex);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task ReloadAfterConflict()
+    {
+        _saveError = null;
+        await LoadAsync();
+    }
+
+    private void Cancel() => Navigation.NavigateTo(IsNew ? "/products" : $"/products/{Id}");
+}

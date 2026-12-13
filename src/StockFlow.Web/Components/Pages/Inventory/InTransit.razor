@@ -1,0 +1,103 @@
+@page "/inventory/in-transit"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Inventory
+@inject IInventoryQueryService Inventory
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+@* S-22 In transit (BR-INV-11): lines of transfers In Transit; rows older than 7 days are flagged. *@
+
+<PageTitle>In transit · StockFlow</PageTitle>
+
+<PageHeader Title="In transit" Breadcrumbs="_breadcrumbs" />
+
+<FilterBar SearchPlaceholder="Search transfer, SKU or name" ExtraKeys="FilterKeys">
+    <WarehouseSelect Value="WarehouseId" ValueChanged="v => Set(WarehouseKey, v)" AllowAll="true" Label="" />
+    <MudSelect T="string" Value="@(Direction ?? "")" ValueChanged="v => Set(DirectionKey, string.IsNullOrEmpty(v) ? null : v)" Variant="Variant.Outlined"
+               Margin="Margin.Dense" aria-label="Direction" Disabled="WarehouseId is null">
+        <MudSelectItem T="string" Value="@("")">Incoming and outgoing</MudSelectItem>
+        <MudSelectItem T="string" Value="@("incoming")">Incoming</MudSelectItem>
+        <MudSelectItem T="string" Value="@("outgoing")">Outgoing</MudSelectItem>
+    </MudSelect>
+    <MudCheckBox T="bool" Value="OverdueOnly" ValueChanged="v => Set(OverdueKey, v ? true : null)" Label="More than 7 days only" Dense="true" />
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="InTransitItemDto" Load="(req, ct) => Inventory.ListInTransitAsync(Filter, req, ct)" Search="@Search"
+            HasFilters="HasFilters" OnClearFilters="ClearFilters" OnRowClick="OpenTransfer" RowClassFunc="RowClass">
+    <Columns>
+        <PropertyColumn Property="x => x.TransferNumber" Title="Transfer">
+            <CellTemplate><a href="@($"/transfers/{context.Item.StockTransferId}")" @onclick:stopPropagation="true">@context.Item.TransferNumber</a></CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.DispatchedAt" Title="Dispatched">
+            <CellTemplate>@Fmt.Date(context.Item.DispatchedAt, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.SourceWarehouseName" Title="Source" />
+        <PropertyColumn Property="x => x.DestinationWarehouseName" Title="Destination" />
+        <PropertyColumn Property="x => x.Sku" Title="SKU" />
+        <PropertyColumn Property="x => x.ProductName" Title="Product" />
+        <PropertyColumn Property="x => x.QuantityDispatched" Title="Qty dispatched" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.QuantityDispatched) @context.Item.UnitCode</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.DaysInTransit" Title="Days in transit" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>
+                @if (context.Item.IsOverdue)
+                {
+                    <span class="sf-overdue" title="More than 7 days in transit">
+                        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" aria-hidden="true" />
+                        @context.Item.DaysInTransit · overdue
+                    </span>
+                }
+                else
+                {
+                    @context.Item.DaysInTransit
+                }
+            </CellTemplate>
+        </PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="No stock is in transit. Dispatched transfers appear here until they are received." Icon="@Icons.Material.Outlined.LocalShipping" />
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private const string WarehouseKey = "warehouseId";
+    private const string DirectionKey = "direction";
+    private const string OverdueKey = "overdue";
+    private static readonly IReadOnlyList<string> FilterKeys = [WarehouseKey, DirectionKey, OverdueKey];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Inventory", null, disabled: true), new("In transit", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = WarehouseKey)] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = DirectionKey)] public string? Direction { get; set; }
+    [SupplyParameterFromQuery(Name = OverdueKey)] public bool? Overdue { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.SearchKey)] public string? Search { get; set; }
+
+    private SfDataGrid<InTransitItemDto>? _grid;
+    private string? _lastKey;
+
+    private bool OverdueOnly => Overdue == true;
+    private bool HasFilters => WarehouseId is not null || OverdueOnly || !string.IsNullOrWhiteSpace(Search);
+
+    private InTransitFilter Filter => (WarehouseId, Direction) switch
+    {
+        ({ } w, "incoming") => new InTransitFilter { DestinationWarehouseId = w, OverdueOnly = OverdueOnly },
+        ({ } w, "outgoing") => new InTransitFilter { SourceWarehouseId = w, OverdueOnly = OverdueOnly },
+        _ => new InTransitFilter { WarehouseId = WarehouseId, OverdueOnly = OverdueOnly },
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{WarehouseId}|{Direction}|{OverdueOnly}|{Search}";
+        if (key == _lastKey) return;
+        var first = _lastKey is null;
+        _lastKey = key;
+        if (!first && _grid is not null) await _grid.Reload();
+    }
+
+    private void OpenTransfer(InTransitItemDto row) => Navigation.NavigateTo($"/transfers/{row.StockTransferId}");
+
+    private static string RowClass(InTransitItemDto row, int index) => row.IsOverdue ? "sf-row-overdue" : string.Empty;
+
+    private void Set(string key, object? value) => UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [WarehouseKey] = null, [DirectionKey] = null, [OverdueKey] = null, [FilterBar.SearchKey] = null, ["page"] = null });
+}

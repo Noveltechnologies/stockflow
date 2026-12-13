@@ -1,0 +1,288 @@
+@page "/inventory"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Inventory
+@inject IInventoryQueryService Inventory
+@inject NavigationManager Navigation
+@inject ICurrentUser CurrentUser
+@inject ILogger<StockOnHand> Logger
+@*
+  S-19 Stock on hand (UI spec p. 17, mockup screen-designs p. 3). Read-only: balances come from posted transactions.
+  Filters, grouping and paging live in the URL (UI-R7). Low-stock available cells are shaded and say "N · M short".
+*@
+
+<PageTitle>Stock on hand · StockFlow</PageTitle>
+
+<PageHeader Title="Stock on hand" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        @if (CurrentUser.HasPermission(Permissions.ReportsExport))
+        {
+            @* Placeholder: CSV/Excel export arrives with the reports module (R01). *@
+            <MudButton Variant="Variant.Outlined" Disabled="true" title="Export arrives with the reports module">Export</MudButton>
+        }
+    </Actions>
+</PageHeader>
+<p class="sf-text-secondary sf-subtitle">Balances come from posted transactions only. To change stock, create an adjustment or transfer.</p>
+
+<div class="sf-stock-filters">
+    <FilterBar SearchPlaceholder="Search SKU or name" ExtraKeys="FilterKeys">
+        <WarehouseSelect Value="WarehouseId" ValueChanged="v => SetFilter(WarehouseKey, v)" AllowAll="true" Label="" />
+        <MudSelect T="int?" Value="CategoryId" ValueChanged="v => SetFilter(CategoryKey, v)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                   Placeholder="All categories" Clearable="true" aria-label="Category" Class="sf-category-select">
+            <MudSelectItem T="int?" Value="null">All categories</MudSelectItem>
+            @foreach (var c in _categories)
+            {
+                <MudSelectItem T="int?" Value="c.CategoryId">@c.Name</MudSelectItem>
+            }
+        </MudSelect>
+        <MudCheckBox T="bool" Value="LowStockOnly" ValueChanged="v => SetFilter(LowStockKey, v ? true : null)" Label="Low stock only" Dense="true" />
+        <MudCheckBox T="bool" Value="HideZeroStock" ValueChanged="v => SetFilter(HideZeroKey, v ? null : false)" Label="Hide zero stock" Dense="true" />
+    </FilterBar>
+    <MudToggleGroup T="string" Value="Grouping" ValueChanged="v => SetFilter(GroupKey, v == ByProduct ? ByProduct : null)" Size="Size.Small"
+                    Color="Color.Primary" SelectionMode="SelectionMode.SingleSelection" Class="sf-group-toggle" aria-label="Grouping">
+        <MudToggleItem Value="@ByWarehouse" Text="By warehouse" />
+        <MudToggleItem Value="@ByProduct" Text="By product" />
+    </MudToggleGroup>
+</div>
+
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="ReloadAsync" />
+}
+
+<MudDataGrid @ref="_grid" T="StockBalanceListItemDto" ServerData="LoadAsync" Hover="true" Dense="true" FixedHeader="true" Elevation="0"
+             RowClick="OpenProduct" SortMode="SortMode.Single" @bind-RowsPerPage="_pageSize" @bind-CurrentPage="_currentPage"
+             Class="sf-grid sf-grid--clickable sf-stock-grid" FooterClass="sf-stock-footer">
+    <Columns>
+        @if (IsByProduct)
+        {
+            <HierarchyColumn T="StockBalanceListItemDto" />
+        }
+        <PropertyColumn Property="x => x.Sku" Title="SKU" CellClass="sf-strong">
+            <FooterTemplate><strong>Total</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.ProductName" Title="Product">
+            <FooterTemplate><strong>@Fmt.Qty(_totals?.Rows ?? 0) rows</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" Sortable="@(!IsByProduct)">
+            <CellTemplate>
+                @if (context.Item.WarehouseId is null)
+                {
+                    <span class="sf-text-secondary">@context.Item.WarehouseCount @(context.Item.WarehouseCount == 1 ? "warehouse" : "warehouses")</span>
+                }
+                else
+                {
+                    @context.Item.WarehouseName
+                }
+            </CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.UnitCode" Title="Unit" />
+        <PropertyColumn Property="x => x.OnHand" Title="On hand" CellClass="sf-num" HeaderClass="sf-num" FooterClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.OnHand)</CellTemplate>
+            <FooterTemplate><strong>@Fmt.Qty(_totals?.OnHand ?? 0)</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Reserved" Title="Reserved" CellClass="sf-num" HeaderClass="sf-num" FooterClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.Reserved)</CellTemplate>
+            <FooterTemplate><strong>@Fmt.Qty(_totals?.Reserved ?? 0)</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Available" Title="Available" HeaderClass="sf-num" FooterClass="sf-num"
+                        CellClassFunc="@(x => x.IsLowStock ? "sf-num sf-low-cell" : "sf-num")">
+            <CellTemplate>
+                @if (context.Item.IsLowStock)
+                {
+                    <span class="sf-low" title="Below minimum stock">
+                        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" aria-hidden="true" />
+                        @Fmt.Qty(context.Item.Available) · @Fmt.Qty(context.Item.Shortfall) short
+                    </span>
+                }
+                else
+                {
+                    @Fmt.Qty(context.Item.Available)
+                }
+            </CellTemplate>
+            <FooterTemplate><strong>@Fmt.Qty(_totals?.Available ?? 0)</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Incoming" Title="Incoming" CellClass="sf-num" HeaderClass="sf-num" FooterClass="sf-num">
+            <CellTemplate><span class="@(context.Item.Incoming == 0 ? "sf-text-secondary" : null)">@Fmt.Qty(context.Item.Incoming)</span></CellTemplate>
+            <FooterTemplate><strong>@Fmt.Qty(_totals?.Incoming ?? 0)</strong></FooterTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.MinimumStock" Title="Minimum" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.MinimumStock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.AverageCost" Title="Avg cost" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@context.Item.AverageCost.ToString("#,0.0000", Fmt.Culture)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Value" Title="Value" CellClass="sf-num" HeaderClass="sf-num" FooterClass="sf-num">
+            <CellTemplate>@Fmt.Money(context.Item.Value)</CellTemplate>
+            <FooterTemplate><strong>@Fmt.Money(_totals?.Value ?? 0)</strong></FooterTemplate>
+        </PropertyColumn>
+    </Columns>
+    <ChildRowContent>
+        <table class="sf-stock-children" aria-label="@($"{context.Item.Sku} by warehouse")">
+            <tbody>
+                @foreach (var w in context.Item.Warehouses ?? [])
+                {
+                    <tr @onclick="() => Navigation.NavigateTo(ProductUrl(w.ProductId))">
+                        <td>@w.WarehouseName</td>
+                        <td class="sf-num">@Fmt.Qty(w.OnHand) on hand</td>
+                        <td class="sf-num">@Fmt.Qty(w.Reserved) reserved</td>
+                        <td class="@(w.IsLowStock ? "sf-num sf-low-cell" : "sf-num")">
+                            @if (w.IsLowStock)
+                            {
+                                <span class="sf-low">@Fmt.Qty(w.Available) · @Fmt.Qty(w.Shortfall) short</span>
+                            }
+                            else
+                            {
+                                @($"{Fmt.Qty(w.Available)} available")
+                            }
+                        </td>
+                        <td class="sf-num">@Fmt.Qty(w.Incoming) incoming</td>
+                        <td class="sf-num">@Fmt.Money(w.Value)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </ChildRowContent>
+    <NoRecordsContent>
+        @if (HasFilters)
+        {
+            <EmptyState Message="No records match these filters" Icon="@Icons.Material.Outlined.FilterAltOff">
+                <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ClearFilters">Clear filters</MudButton></Action>
+            </EmptyState>
+        }
+        else
+        {
+            <EmptyState Message="No stock yet. Stock appears here when receipts, opening stock or adjustments are posted." Icon="@Icons.Material.Outlined.Layers" />
+        }
+    </NoRecordsContent>
+    <LoadingContent>
+        <div class="sf-skeleton" aria-busy="true">
+            @for (var i = 0; i < 5; i++)
+            {
+                <MudSkeleton Height="40px" />
+            }
+        </div>
+    </LoadingContent>
+    <PagerContent>
+        <MudDataGridPager T="StockBalanceListItemDto" PageSizeOptions="PageSizes" />
+    </PagerContent>
+</MudDataGrid>
+
+<p class="sf-caption sf-text-secondary mt-3">
+    Shaded cells are below minimum stock. Incoming is stock in transit to that warehouse. Click a row to open the product's stock tab.
+</p>
+
+@code {
+    private const string WarehouseKey = "warehouseId";
+    private const string CategoryKey = "categoryId";
+    private const string LowStockKey = "lowStock";
+    private const string HideZeroKey = "hideZero";
+    private const string GroupKey = "groupBy";
+    private const string ByWarehouse = "warehouse";
+    private const string ByProduct = "product";
+    private static readonly int[] PageSizes = [25, 50, 100];
+    private static readonly IReadOnlyList<string> FilterKeys = [WarehouseKey, CategoryKey, LowStockKey, HideZeroKey];
+
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Inventory", null, disabled: true), new("Stock on hand", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = WarehouseKey)] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = CategoryKey)] public int? CategoryId { get; set; }
+    [SupplyParameterFromQuery(Name = LowStockKey)] public bool? LowStock { get; set; }
+    [SupplyParameterFromQuery(Name = HideZeroKey)] public bool? HideZero { get; set; }
+    [SupplyParameterFromQuery(Name = GroupKey)] public string? GroupBy { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.SearchKey)] public string? Search { get; set; }
+
+    private MudDataGrid<StockBalanceListItemDto>? _grid;
+    private IReadOnlyList<CategoryRefDto> _categories = [];
+    private StockBalanceTotalsDto? _totals;
+    private Exception? _error;
+    private int _pageSize = PageRequest.DefaultPageSize;
+    private int _currentPage;
+    private string? _lastFilterKey;
+
+    private bool LowStockOnly => LowStock == true;
+    private bool HideZeroStock => HideZero != false;
+    private bool IsByProduct => string.Equals(GroupBy, ByProduct, StringComparison.OrdinalIgnoreCase);
+    private string Grouping => IsByProduct ? ByProduct : ByWarehouse;
+    private bool HasFilters => WarehouseId is not null || CategoryId is not null || LowStockOnly || !string.IsNullOrWhiteSpace(Search);
+
+    private StockBalanceFilter Filter => new()
+    {
+        WarehouseId = WarehouseId,
+        CategoryId = CategoryId,
+        Search = string.IsNullOrWhiteSpace(Search) ? null : Search,
+        LowStockOnly = LowStockOnly,
+        HideZero = HideZeroStock,
+        GroupBy = IsByProduct ? StockGrouping.Product : StockGrouping.Warehouse,
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        var size = UrlState.GetInt(Navigation, "pageSize");
+        if (size is { } s && PageSizes.Contains(s)) _pageSize = s;
+        _currentPage = Math.Max(0, (UrlState.GetInt(Navigation, "page") ?? 1) - 1);
+        try { _categories = await Inventory.ListCategoriesAsync(); }
+        catch (Exception ex) when (ErrorMessages.IsExpected(ex)) { _error = ex; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{WarehouseId}|{CategoryId}|{LowStockOnly}|{HideZeroStock}|{Grouping}|{Search}";
+        if (key == _lastFilterKey) return;
+        var first = _lastFilterKey is null;
+        _lastFilterKey = key;
+        if (!first)
+        {
+            _currentPage = 0;
+            await ReloadAsync();
+        }
+    }
+
+    private async Task<GridData<StockBalanceListItemDto>> LoadAsync(GridState<StockBalanceListItemDto> state, CancellationToken cancellationToken)
+    {
+        _error = null;
+        var sortDef = state.SortDefinitions.FirstOrDefault();
+        var sort = sortDef is null ? null : (sortDef.Descending ? "-" : "") + sortDef.SortBy;
+        var request = new PageRequest(state.Page + 1, state.PageSize, sort, Search);
+        try
+        {
+            var filter = Filter;
+            var pageTask = Inventory.ListBalancesAsync(filter, request, cancellationToken);
+            var totalsTask = Inventory.GetBalanceTotalsAsync(filter, cancellationToken);
+            var page = await pageTask;
+            _totals = await totalsTask;
+            UrlState.Set(Navigation, new Dictionary<string, object?>
+            {
+                ["page"] = request.SafePage > 1 ? request.SafePage : null,
+                ["pageSize"] = request.SafePageSize != PageRequest.DefaultPageSize ? request.SafePageSize : null,
+            });
+            return new GridData<StockBalanceListItemDto> { Items = page.Items, TotalItems = page.TotalCount };
+        }
+        catch (OperationCanceledException)
+        {
+            return new GridData<StockBalanceListItemDto> { Items = [], TotalItems = 0 };
+        }
+        catch (Exception ex)
+        {
+            if (!ErrorMessages.IsExpected(ex)) Logger.LogError(ex, "Stock on hand load failed");
+            _error = ex;
+            _totals = null;
+            StateHasChanged();
+            return new GridData<StockBalanceListItemDto> { Items = [], TotalItems = 0 };
+        }
+    }
+
+    private Task ReloadAsync() => _grid?.ReloadServerData() ?? Task.CompletedTask;
+
+    private void SetFilter(string key, object? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?>
+        {
+            [WarehouseKey] = null, [CategoryKey] = null, [LowStockKey] = null, [FilterBar.SearchKey] = null, ["page"] = null,
+        });
+
+    private static string ProductUrl(int productId) => $"/products/{productId}?tab=stock";
+
+    private void OpenProduct(DataGridRowClickEventArgs<StockBalanceListItemDto> args) => Navigation.NavigateTo(ProductUrl(args.Item.ProductId));
+}

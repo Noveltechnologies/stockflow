@@ -1,0 +1,25 @@
+@* Form pattern (UI spec): leaving with unsaved changes asks first. *@
+<NavigationLock OnBeforeInternalNavigation="OnBeforeNavigation" ConfirmExternalNavigation="IsDirty" />
+
+@code {
+    [Inject] private IDialogService Dialogs { get; set; } = default!;
+    [Parameter] public bool IsDirty { get; set; }
+
+    private bool _asking;
+
+    private async Task OnBeforeNavigation(LocationChangingContext context)
+    {
+        if (!IsDirty || _asking) return;
+        _asking = true;
+        try
+        {
+            var result = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Discard changes?",
+                "You have unsaved changes. Leave this page and discard them?", ConfirmText: "Discard", Destructive: true));
+            if (result is null) context.PreventNavigation();
+        }
+        finally
+        {
+            _asking = false;
+        }
+    }
+}

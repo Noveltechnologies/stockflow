@@ -1,0 +1,401 @@
+@page "/transfers/new"
+@page "/transfers/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.TransfersCreate)]
+@using StockFlow.Application.Lookups
+@using StockFlow.Application.Transfers.Contracts
+@using StockFlow.Domain.Workflows
+@inject IStockTransferService Transfers
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+@inject IBusinessClock Clock
+@*
+  S-27 Transfer form: source (scoped), destination (any active, not the source), notes, lines with available at source.
+  Requested above available is a warning, not a block: stock is checked at dispatch (BR-TRF-04).
+*@
+
+<PageTitle>@Title · StockFlow</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="OnBeforeNavigationAsync" />
+
+@if (_loadError is not null)
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" />
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_loading)
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" />
+    <div class="sf-skeleton" aria-busy="true"><MudSkeleton Height="120px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" /></div>
+}
+else if (_existing is not null && !_existing.AllowedActions.Contains(DocumentActions.Edit))
+{
+    <PageHeader Title="@_existing.TransferNumber" Breadcrumbs="_crumbs" Status="_existing.Status" />
+    <EmptyState Title="This transfer can't be edited" Message="@($"Only Draft transfers from your warehouses can be edited. {_existing.TransferNumber} is {StockFlow.Domain.Enums.EnumDisplay.Label(_existing.Status)}.")">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/transfers/{_existing.StockTransferId}")">Open transfer</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" Status="StockFlow.Domain.Enums.TransferStatus.Draft">
+        <Actions>
+            <MudButton Variant="Variant.Outlined" Color="Color.Default" DropShadow="false" OnClick="Cancel" Disabled="_saving">Cancel</MudButton>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" DropShadow="false" OnClick="SaveDraftAsync" Disabled="_saving">
+                @if (_saving)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                }
+                Save draft
+            </MudButton>
+            @if (_existing is null || _existing.AllowedActions.Contains(DocumentActions.Submit))
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SubmitAsync" Disabled="_saving">Submit</MudButton>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_existing?.RejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>Rejected</strong> by @(_existing.RejectedByName ?? "an approver")@(_existing.RejectedAt is { } at ? $" on {Fmt.Date(at, Clock)}" : ""): @_existing.RejectedReason
+        </MudAlert>
+    }
+
+    @if (_saveError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <span class="sf-preline">@ErrorMessages.For(_saveError)</span>
+            @if (FieldError("lines") is { } le)
+            {
+                <div>@le</div>
+            }
+            @if (ErrorMessages.IsVersionConflict(_saveError) && Id is not null)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Class="ml-2" OnClick="LoadAsync">Reload</MudButton>
+            }
+        </MudAlert>
+    }
+
+    <MudPaper Class="sf-card pa-4 mb-4" Elevation="0">
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="6">
+                <WarehouseSelect @key="_sourceKey" Label="Source warehouse" Value="_sourceId" ValueChanged="OnSourceChangedAsync" Required="true" Disabled="_saving" />
+                @if (FieldError("sourceWarehouseId") is { } se)
+                {
+                    <div class="sf-field-error">@se</div>
+                }
+            </MudItem>
+            <MudItem xs="12" md="6">
+                <MudSelect T="int?" Value="_destinationId" ValueChanged="OnDestinationChanged" Label="Destination warehouse" Variant="Variant.Outlined"
+                           Margin="Margin.Dense" Required="true" Disabled="_saving"
+                           Error="@(FieldError("destinationWarehouseId") is not null)" ErrorText="@FieldError("destinationWarehouseId")">
+                    @foreach (var w in _destinations.Where(w => w.WarehouseId != _sourceId))
+                    {
+                        <MudSelectItem T="int?" Value="w.WarehouseId">@w.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField T="string" Value="_notes" ValueChanged="@(v => { _notes = v; _dirty = true; })" Label="Notes" Variant="Variant.Outlined"
+                              Lines="2" MaxLength="1000" Immediate="true" Disabled="_saving" HelperText="Optional"
+                              Error="@(FieldError("notes") is not null)" ErrorText="@FieldError("notes")" />
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <MudPaper Class="sf-card mb-4" Elevation="0">
+        <div class="d-flex align-center pa-4">
+            <h2 class="sf-section-title mb-0">Lines</h2>
+            <MudSpacer />
+            <span class="sf-caption sf-text-secondary">@(_sourceId is null ? "Choose the source warehouse to add products" : "Stock is checked again at dispatch")</span>
+        </div>
+        <table class="sf-lines-table">
+            <thead>
+                <tr>
+                    <th class="sf-col-product">Product</th>
+                    <th>Unit</th>
+                    <th class="sf-num">Available at source</th>
+                    <th class="sf-num">Requested</th>
+                    <th aria-label="Remove"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < _lines.Count; i++)
+                {
+                    var line = _lines[i];
+                    var index = i;
+                    <tr @key="line">
+                        <td class="sf-col-product">
+                            <div><strong>@line.Product.Sku</strong> · @line.Product.Name</div>
+                            @if (FieldError($"lines[{index}].productId") is { } pe)
+                            {
+                                <div class="sf-field-error">@pe</div>
+                            }
+                        </td>
+                        <td class="sf-line-total">@line.Product.UnitCode</td>
+                        <td class="sf-num sf-line-total">@Fmt.Qty(line.Product.AvailableAtSource)</td>
+                        <td class="sf-num" style="width:170px">
+                            <QuantityInput Value="line.Quantity" ValueChanged="@(v => { line.Quantity = v; _dirty = true; })"
+                                           AllowDecimal="line.Product.AllowsDecimal" Unit="@line.Product.UnitCode" Disabled="_saving" />
+                            @if (FieldError($"lines[{index}].quantityRequested") is { } qe)
+                            {
+                                <div class="sf-field-error">@qe</div>
+                            }
+                            else if (line.Quantity > line.Product.AvailableAtSource)
+                            {
+                                <div class="sf-caption" style="color:var(--sf-warning)">Above the @Fmt.Qty(line.Product.AvailableAtSource) available now; checked at dispatch.</div>
+                            }
+                        </td>
+                        <td class="sf-line-total">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="@($"Remove {line.Product.Sku}")"
+                                           OnClick="@(() => { _lines.Remove(line); _dirty = true; })" Disabled="_saving" />
+                        </td>
+                    </tr>
+                }
+                <tr>
+                    <td class="sf-col-product" colspan="2">
+                        <MudAutocomplete @ref="_adder" T="TransferProductOptionDto" Value="null" ValueChanged="AddProductAsync" SearchFunc="SearchProductsAsync"
+                                         ToStringFunc="@(p => p is null ? null : $"{p.Sku} · {p.Name}")" Placeholder="Type SKU, name or scan barcode"
+                                         Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="250" MaxItems="20" Strict="true"
+                                         Disabled="@(_sourceId is null || _saving)" ResetValueOnEmptyText="true" aria-label="Add product">
+                            <ItemTemplate Context="p">
+                                <div class="sf-picker-item">
+                                    <div><strong>@p.Sku</strong> · @p.Name</div>
+                                    <div class="sf-caption sf-text-secondary">@p.UnitCode · On hand @Fmt.Qty(p.OnHandAtSource) · Available @Fmt.Qty(p.AvailableAtSource)</div>
+                                </div>
+                            </ItemTemplate>
+                            <NoItemsTemplate><div class="pa-2 sf-text-secondary">No products match</div></NoItemsTemplate>
+                        </MudAutocomplete>
+                    </td>
+                    <td colspan="3"></td>
+                </tr>
+            </tbody>
+        </table>
+        @if (_lines.Count == 0)
+        {
+            <div class="pa-4 sf-text-secondary">Add at least one product and the quantity to move.</div>
+        }
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class LineModel(TransferProductOptionDto product)
+    {
+        public TransferProductOptionDto Product { get; } = product;
+        public decimal? Quantity { get; set; }
+    }
+
+    private List<BreadcrumbItem> _crumbs = [];
+    private TransferDto? _existing;
+    private IReadOnlyList<WarehouseRefDto> _destinations = [];
+    private bool _loading = true;
+    private Exception? _loadError;
+    private Exception? _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private bool _saving;
+    private bool _dirty;
+    private bool _leaving;
+
+    private int? _sourceId;
+    private int _sourceKey;
+    private int? _destinationId;
+    private string? _notes;
+    private readonly List<LineModel> _lines = [];
+    private MudAutocomplete<TransferProductOptionDto>? _adder;
+
+    private string Title => _existing?.TransferNumber ?? "New transfer";
+    private bool IsDirty => _dirty && !_leaving;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        _saveError = null;
+        try
+        {
+            _destinations = await Transfers.GetDestinationWarehousesAsync();
+            _lines.Clear();
+            if (Id is { } id)
+            {
+                _existing = await Transfers.GetAsync(id);
+                _sourceId = _existing.Source.WarehouseId;
+                _destinationId = _existing.Destination.WarehouseId;
+                _notes = _existing.Notes;
+                foreach (var l in _existing.Lines)
+                {
+                    var product = new TransferProductOptionDto(l.ProductId, l.Sku, l.ProductName, l.UnitCode, l.AllowsDecimal,
+                        l.AvailableAtSource ?? 0, l.AvailableAtSource ?? 0);
+                    _lines.Add(new LineModel(product) { Quantity = l.QuantityRequested });
+                }
+            }
+            else
+            {
+                _existing = null;
+            }
+            _crumbs =
+            [
+                new("Inventory", null, disabled: true), new("Transfers", "/transfers"),
+                new(_existing is null ? "New transfer" : $"{_existing.TransferNumber} · Edit", null, disabled: true),
+            ];
+            _dirty = false;
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+        _loading = false;
+    }
+
+    private async Task OnSourceChangedAsync(int? value)
+    {
+        if (value == _sourceId) return;
+        if (_lines.Count > 0)
+        {
+            var ok = await Dialogs.ShowMessageBoxAsync("Change source warehouse?",
+                "Changing the source clears the lines you have added, because available stock differs per warehouse.",
+                yesText: "Change and clear lines", cancelText: "Keep source");
+            if (ok != true)
+            {
+                _sourceKey++;
+                return;
+            }
+            _lines.Clear();
+        }
+        _sourceId = value;
+        if (_destinationId == value) _destinationId = null;
+        _dirty = true;
+    }
+
+    private void OnDestinationChanged(int? value)
+    {
+        _destinationId = value;
+        _dirty = true;
+    }
+
+    private async Task<IEnumerable<TransferProductOptionDto>> SearchProductsAsync(string? text, CancellationToken ct)
+    {
+        if (_sourceId is not { } sid) return [];
+        try
+        {
+            var used = _lines.Select(l => l.Product.ProductId).ToHashSet();
+            return (await Transfers.SearchProductsAsync(sid, text, 20, ct)).Where(p => !used.Contains(p.ProductId));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Toaster.Error(ex);
+            return [];
+        }
+    }
+
+    private async Task AddProductAsync(TransferProductOptionDto? product)
+    {
+        if (product is null || _lines.Any(l => l.Product.ProductId == product.ProductId)) return;
+        _lines.Add(new LineModel(product));
+        _dirty = true;
+        if (_adder is not null) await _adder.ClearAsync();
+    }
+
+    private string? FieldError(string field) => _fieldErrors.TryGetValue(field, out var e) ? string.Join(" ", e) : null;
+
+    private bool CheckRequired()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (_sourceId is null) errors["sourceWarehouseId"] = ["Choose the source warehouse."];
+        if (_destinationId is null) errors["destinationWarehouseId"] = ["Choose the destination warehouse."];
+        if (_lines.Count == 0) errors["lines"] = ["Add at least one line."];
+        for (var i = 0; i < _lines.Count; i++)
+        {
+            var l = _lines[i];
+            var format = QuantityInput.ValidateQuantity(l.Quantity, l.Product.AllowsDecimal);
+            if (l.Quantity is null) errors[$"lines[{i}].quantityRequested"] = ["Enter the quantity."];
+            else if (format is not null) errors[$"lines[{i}].quantityRequested"] = [format];
+        }
+        _fieldErrors = errors;
+        if (errors.Count == 0) return true;
+        _saveError = AppException.Validation(errors.Select(e => new StockFlow.Domain.Common.FieldError("validation_failed", e.Key, e.Value[0])).ToList());
+        return false;
+    }
+
+    private TransferSaveRequest BuildRequest() => new()
+    {
+        SourceWarehouseId = _sourceId ?? 0,
+        DestinationWarehouseId = _destinationId ?? 0,
+        Notes = string.IsNullOrWhiteSpace(_notes) ? null : _notes.Trim(),
+        Lines = _lines.Select(l => new TransferLineRequest(l.Product.ProductId, l.Quantity ?? 0)).ToList(),
+        RowVersion = _existing?.RowVersion,
+    };
+
+    private async Task<TransferDto?> SaveCoreAsync()
+    {
+        _saveError = null;
+        if (!CheckRequired()) return null;
+        _saving = true;
+        try
+        {
+            var saved = _existing is null
+                ? await Transfers.CreateAsync(BuildRequest())
+                : await Transfers.UpdateAsync(_existing.StockTransferId, BuildRequest());
+            _existing = saved;
+            _dirty = false;
+            _fieldErrors = new Dictionary<string, string[]>();
+            return saved;
+        }
+        catch (Exception ex)
+        {
+            _saveError = ex;
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            return null;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        var saved = await SaveCoreAsync();
+        if (saved is null) return;
+        Toaster.Success($"{saved.TransferNumber} saved");
+        Leave($"/transfers/{saved.StockTransferId}");
+    }
+
+    private async Task SubmitAsync()
+    {
+        var saved = await SaveCoreAsync();
+        if (saved is null) return;
+        TransferDto? result = null;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions($"Submit {saved.TransferNumber}",
+            $"This sends the transfer from {saved.Source.Name} to {saved.Destination.Name} for approval. Stock does not move until it is dispatched.",
+            ConfirmText: "Submit",
+            OnConfirm: async _ => result = await Transfers.SubmitAsync(saved.StockTransferId, saved.RowVersion)));
+        if (confirmed is null || result is null)
+        {
+            if (Id is null) Navigation.NavigateTo($"/transfers/{saved.StockTransferId}/edit", new NavigationOptions { ReplaceHistoryEntry = true });
+            return;
+        }
+        Toaster.Success($"{result.TransferNumber} submitted for approval");
+        Leave($"/transfers/{result.StockTransferId}");
+    }
+
+    private void Cancel() => Navigation.NavigateTo(_existing is null ? "/transfers" : $"/transfers/{_existing.StockTransferId}");
+
+    private void Leave(string url)
+    {
+        _leaving = true;
+        Navigation.NavigateTo(url);
+    }
+
+    private async Task OnBeforeNavigationAsync(LocationChangingContext context)
+    {
+        if (!IsDirty) return;
+        var leave = await Dialogs.ShowMessageBoxAsync("Leave without saving?", "You have unsaved changes on this transfer. They will be lost.",
+            yesText: "Leave", cancelText: "Stay");
+        if (leave != true) context.PreventNavigation();
+        else _leaving = true;
+    }
+}

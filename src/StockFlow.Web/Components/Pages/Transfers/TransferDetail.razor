@@ -1,0 +1,363 @@
+@page "/transfers/{Id:int}"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Transfers.Contracts
+@using StockFlow.Domain.Enums
+@using StockFlow.Domain.Workflows
+@implements IAsyncDisposable
+@inject IStockTransferService Transfers
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+@inject IBusinessClock Clock
+@inject IJSRuntime JS
+@* S-28 Transfer detail (screen design TRF-2026-00051): steps, lines, history; actions and dialogs from allowedActions (UI-R3). *@
+
+<PageTitle>@(_doc?.TransferNumber ?? "Transfer") · StockFlow</PageTitle>
+
+@if (_error is not null && _doc is null)
+{
+    <PageHeader Title="Transfer" Breadcrumbs="Crumbs" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_doc is null)
+{
+    <PageHeader Title="Transfer" Breadcrumbs="Crumbs" />
+    <div class="sf-skeleton" aria-busy="true"><MudSkeleton Height="80px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" /></div>
+}
+else
+{
+    var d = _doc;
+    <PageHeader Title="@d.TransferNumber" Breadcrumbs="Crumbs" Status="d.Status">
+        <Actions>
+            <ActionBar Allowed="d.AllowedActions" Definitions="Definitions" Primary="@PrimaryAction" OnAction="OnActionAsync" Disabled="_busy" />
+        </Actions>
+        <KeyFacts>
+            <KeyFact Label="From" Value="@d.Source.Name" />
+            <KeyFact Label="To" Value="@d.Destination.Name" />
+            <KeyFact Label="Requested" Value="@TransferLabels.Step(d.CreatedAt, d.RequestedByName, Clock)" />
+            @if (d.ApprovedAt is not null)
+            {
+                <KeyFact Label="Approved" Value="@TransferLabels.Step(d.ApprovedAt, d.ApprovedByName, Clock)" />
+            }
+            else if (d.SubmittedAt is not null && d.Status == TransferStatus.Submitted)
+            {
+                <KeyFact Label="Submitted" Value="@TransferLabels.Step(d.SubmittedAt, d.SubmittedByName, Clock)" />
+            }
+            @if (d.DispatchedAt is not null)
+            {
+                <KeyFact Label="Dispatched" Value="@TransferLabels.Step(d.DispatchedAt, d.DispatchedByName, Clock)" />
+            }
+            @if (d.ReceivedAt is not null)
+            {
+                <KeyFact Label="Received" Value="@TransferLabels.Step(d.ReceivedAt, d.ReceivedByName, Clock)" />
+            }
+            @if (d.VarianceAcknowledgedAt is not null)
+            {
+                <KeyFact Label="Variance acknowledged" Value="@TransferLabels.Step(d.VarianceAcknowledgedAt, d.VarianceAcknowledgedByName, Clock)" />
+            }
+            @if (d.CancelledAt is not null)
+            {
+                <KeyFact Label="Cancelled" Value="@TransferLabels.Step(d.CancelledAt, d.CancelledByName, Clock)" />
+            }
+        </KeyFacts>
+    </PageHeader>
+
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+
+    @if (d.RejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>Rejected</strong> by @(d.RejectedByName ?? "an approver")@(d.RejectedAt is { } at ? $" on {Fmt.Date(at, Clock)}" : ""): @d.RejectedReason
+        </MudAlert>
+    }
+    @if (d.CancelReason is not null)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" Dense="true">Cancelled: @d.CancelReason</MudAlert>
+    }
+    @if (d.Status == TransferStatus.VarianceReview)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>Variance review.</strong> Less was received than dispatched. An Inventory Manager who did not receive the transfer must acknowledge the shortfall.
+        </MudAlert>
+    }
+    @if (!string.IsNullOrWhiteSpace(d.Notes))
+    {
+        <MudPaper Class="sf-card pa-4 mb-4" Elevation="0">
+            <div class="sf-caption sf-text-secondary">Notes</div>
+            <div class="sf-preline">@d.Notes</div>
+        </MudPaper>
+    }
+
+    <MudPaper Class="sf-card" Elevation="0">
+        <MudTabs ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged" Elevation="0" TabPanelsClass="pa-0">
+            <MudTabPanel Text="Lines">
+                <table class="sf-lines-table">
+                    <thead>
+                        <tr>
+                            <th class="sf-col-product">Product</th>
+                            <th class="sf-num">Requested</th>
+                            @if (ShowAvailable)
+                            {
+                                <th class="sf-num">Available at source</th>
+                            }
+                            <th class="sf-num">Dispatched</th>
+                            <th class="sf-num">Received</th>
+                            <th class="sf-num">Variance</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in d.Lines)
+                        {
+                            <tr @key="l.StockTransferItemId">
+                                <td class="sf-col-product">
+                                    <div><strong>@l.Sku</strong> · @l.ProductName</div>
+                                    <div class="sf-caption sf-text-secondary">
+                                        @l.UnitCode
+                                        @if (l.QuantityDropped > 0)
+                                        {
+                                            <span> · @Fmt.Qty(l.QuantityDropped) not dispatched (dropped)</span>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(l.VarianceReason))
+                                    {
+                                        <div class="sf-caption">Shortfall reason: @l.VarianceReason</div>
+                                    }
+                                </td>
+                                <td class="sf-num">@Fmt.Qty(l.QuantityRequested)</td>
+                                @if (ShowAvailable)
+                                {
+                                    <td class="sf-num">@(l.AvailableAtSource is { } a ? Fmt.Qty(a) : "—")</td>
+                                }
+                                <td class="sf-num">@(d.DispatchedAt is null ? "—" : Fmt.Qty(l.QuantityDispatched))</td>
+                                <td class="sf-num">@(d.ReceivedAt is null ? "—" : Fmt.Qty(l.QuantityReceived))</td>
+                                <td class="sf-num">
+                                    @if (d.ReceivedAt is null)
+                                    {
+                                        <span>—</span>
+                                    }
+                                    else if (l.Variance > 0)
+                                    {
+                                        <strong>−@Fmt.Qty(l.Variance)</strong>
+                                    }
+                                    else
+                                    {
+                                        <span>0</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </MudTabPanel>
+            <MudTabPanel Text="History">
+                <div class="pa-4">
+                    <HistoryTimeline @ref="_history" EntityType="StockTransfer" EntityId="@d.StockTransferId.ToString()" />
+                </div>
+            </MudTabPanel>
+        </MudTabs>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private static readonly IReadOnlyList<ActionDefinition> Definitions =
+    [
+        new(TransferActions.Print, "Print transfer note"),
+        new(DocumentActions.Submit, "Submit"),
+        new(DocumentActions.Approve, "Approve"),
+        new(DocumentActions.Dispatch, "Dispatch"),
+        new(DocumentActions.Receive, "Receive"),
+        new(DocumentActions.AcknowledgeVariance, "Acknowledge variance"),
+        new(DocumentActions.Edit, "Edit"),
+        new(DocumentActions.Reject, "Reject", Destructive: true),
+        new(DocumentActions.Cancel, "Cancel transfer", Destructive: true),
+        new(DocumentActions.Delete, "Delete", Destructive: true),
+    ];
+
+    private static readonly string[] PrimaryOrder =
+        [DocumentActions.Receive, DocumentActions.Dispatch, DocumentActions.Approve, DocumentActions.AcknowledgeVariance, DocumentActions.Submit];
+
+    private TransferDto? _doc;
+    private Exception? _error;
+    private bool _busy;
+    private int? _loadedId;
+    private HistoryTimeline? _history;
+    private IJSObjectReference? _module;
+
+    private int TabIndex => Tab == "history" ? 1 : 0;
+    private bool ShowAvailable => _doc?.Lines.Any(l => l.AvailableAtSource is not null) == true;
+    private string? PrimaryAction => PrimaryOrder.FirstOrDefault(a => _doc?.AllowedActions.Contains(a) == true);
+
+    private List<BreadcrumbItem> Crumbs =>
+    [
+        new("Inventory", null, disabled: true), new("Transfers", "/transfers"),
+        new(_doc?.TransferNumber ?? "…", null, disabled: true),
+    ];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        _doc = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _doc = await Transfers.GetAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+        if (_history is not null) await _history.LoadAsync();
+    }
+
+    private void OnTabChanged(int index) => UrlState.Set(Navigation, "tab", index == 1 ? "history" : null);
+
+    private string Lines(TransferDto d) =>
+        string.Join(", ", d.Lines.Select(l => $"{Fmt.Qty(l.QuantityRequested)} {l.UnitCode} of {l.Sku}"));
+
+    private async Task OnActionAsync(string action)
+    {
+        if (_doc is not { } d) return;
+        _busy = true;
+        try
+        {
+            switch (action)
+            {
+                case DocumentActions.Edit:
+                    Navigation.NavigateTo($"/transfers/{d.StockTransferId}/edit");
+                    return;
+
+                case TransferActions.Print:
+                    await PrintAsync(d);
+                    break;
+
+                case DocumentActions.Submit:
+                    await RunAsync(new ConfirmOptions($"Submit {d.TransferNumber}",
+                            $"This sends the transfer from {d.Source.Name} to {d.Destination.Name} for approval: {Lines(d)}. Stock does not move until it is dispatched.",
+                            ConfirmText: "Submit",
+                            OnConfirm: async _ => _doc = await Transfers.SubmitAsync(d.StockTransferId, d.RowVersion)),
+                        $"{d.TransferNumber} submitted for approval");
+                    break;
+
+                case DocumentActions.Approve:
+                    await RunAsync(new ConfirmOptions($"Approve {d.TransferNumber}",
+                            $"This approves moving {Lines(d)} from {d.Source.Name} to {d.Destination.Name}. No stock is reserved; it is checked at dispatch.",
+                            ConfirmText: "Approve",
+                            OnConfirm: async _ => _doc = await Transfers.ApproveAsync(d.StockTransferId, d.RowVersion)),
+                        $"{d.TransferNumber} approved");
+                    break;
+
+                case DocumentActions.Reject:
+                    await RunAsync(new ConfirmOptions($"Reject {d.TransferNumber}",
+                            "The transfer goes back to Draft for the requester to change.",
+                            ConfirmText: "Reject", Destructive: true, RequireReason: true, ReasonLabel: "Reason for rejecting",
+                            OnConfirm: async ctx => _doc = await Transfers.RejectAsync(d.StockTransferId, ctx.Reason!, d.RowVersion)),
+                        $"{d.TransferNumber} rejected");
+                    break;
+
+                case DocumentActions.Cancel:
+                    await RunAsync(new ConfirmOptions($"Cancel {d.TransferNumber}",
+                            "The transfer is cancelled before dispatch. Stock does not change.",
+                            ConfirmText: "Cancel transfer", Destructive: true, RequireReason: true, ReasonLabel: "Reason for cancelling",
+                            OnConfirm: async ctx => _doc = await Transfers.CancelAsync(d.StockTransferId, ctx.Reason!, d.RowVersion)),
+                        $"{d.TransferNumber} cancelled");
+                    break;
+
+                case DocumentActions.AcknowledgeVariance:
+                    var shortfalls = string.Join("\n", d.Lines.Where(l => l.Variance > 0).Select(l => "• " + TransferLabels.Shortfall(l)));
+                    await RunAsync(new ConfirmOptions($"Acknowledge variance on {d.TransferNumber}",
+                            $"{shortfalls}\n\nThis accepts the shortfall and marks the transfer Received. Stock does not change.",
+                            ConfirmText: "Acknowledge variance", RequireReason: true, ReasonLabel: "Comment",
+                            OnConfirm: async ctx => _doc = await Transfers.AcknowledgeVarianceAsync(d.StockTransferId, ctx.Reason, d.RowVersion)),
+                        $"Variance on {d.TransferNumber} acknowledged");
+                    break;
+
+                case DocumentActions.Dispatch:
+                    if (await ShowLineDialogAsync<TransferDispatchDialog>(d) is { } dispatched)
+                    {
+                        Toaster.Success($"{dispatched.TransferNumber} dispatched");
+                        await ReloadAsync();
+                    }
+                    break;
+
+                case DocumentActions.Receive:
+                    if (await ShowLineDialogAsync<TransferReceiveDialog>(d) is { } received)
+                    {
+                        Toaster.Success(received.Status == TransferStatus.VarianceReview
+                            ? $"{received.TransferNumber} received with a variance"
+                            : $"{received.TransferNumber} received");
+                        await ReloadAsync();
+                    }
+                    break;
+
+                case DocumentActions.Delete:
+                    var deleted = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions($"Delete {d.TransferNumber}",
+                        "This deletes the draft transfer. It can't be undone.", ConfirmText: "Delete", Destructive: true,
+                        OnConfirm: _ => Transfers.DeleteAsync(d.StockTransferId, d.RowVersion)));
+                    if (deleted is not null)
+                    {
+                        Toaster.Success($"{d.TransferNumber} deleted");
+                        Navigation.NavigateTo("/transfers");
+                    }
+                    break;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task<TransferDto?> ShowLineDialogAsync<TDialog>(TransferDto d) where TDialog : IComponent
+    {
+        var parameters = new DialogParameters { ["Transfer"] = d };
+        var reference = await Dialogs.ShowAsync<TDialog>(d.TransferNumber, parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
+        var result = await reference.Result;
+        return result is { Canceled: false, Data: TransferDto dto } ? dto : null;
+    }
+
+    private async Task RunAsync(ConfirmOptions options, string success)
+    {
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, options);
+        if (confirmed is null) return;
+        Toaster.Success(success);
+        await ReloadAsync();
+    }
+
+    private async Task PrintAsync(TransferDto d)
+    {
+        try
+        {
+            var file = await Transfers.GetTransferNotePdfAsync(d.StockTransferId);
+            _module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./Components/Pages/Transfers/TransferDetail.razor.js");
+            await _module.InvokeVoidAsync("openFile", file.FileName, file.ContentType, Convert.ToBase64String(file.Content));
+        }
+        catch (Exception ex) when (ex is not JSDisconnectedException)
+        {
+            Toaster.Error(ex);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_module is not null)
+        {
+            try { await _module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}

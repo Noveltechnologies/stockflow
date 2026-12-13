@@ -1,0 +1,158 @@
+@page "/adjustments"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Adjustments.Contracts
+@using StockFlow.Domain.Enums
+@inject IStockAdjustmentService Adjustments
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+@* S-23 Adjustment list: work-queue tabs, filters and grid; every tab and filter lives in the URL (UI-R7). *@
+
+<PageTitle>Adjustments · StockFlow</PageTitle>
+
+<PageHeader Title="Adjustments" Breadcrumbs="_crumbs">
+    <Actions>
+        @if (CurrentUser.HasPermission(Permissions.AdjustmentsCreate))
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/adjustments/new"
+                       StartIcon="@Icons.Material.Outlined.Add">New adjustment</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<MudTabs ActivePanelIndex="ActiveIndex" ActivePanelIndexChanged="OnTabChanged" Elevation="0" Class="mb-2" TabPanelsClass="d-none">
+    @foreach (var tab in _tabs)
+    {
+        <MudTabPanel Text="@tab.Label" />
+    }
+</MudTabs>
+
+<FilterBar SearchPlaceholder="Search number, SKU or note" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <div style="min-width:200px">
+        <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => SetFilter("warehouseId", v))" AllowAll="true" />
+    </div>
+    <MudSelect T="AdjustmentReason?" Value="ReasonValue" ValueChanged="@(v => SetFilter("reason", v?.ToString()))" Label="Reason"
+               Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:180px">
+        @foreach (var r in Enum.GetValues<AdjustmentReason>())
+        {
+            <MudSelectItem T="AdjustmentReason?" Value="r">@AdjustmentLabels.Reason(r)</MudSelectItem>
+        }
+    </MudSelect>
+    <MudSelect T="AdjustmentStatus?" Value="StatusValue" ValueChanged="@(v => SetFilter("status", v?.ToString()))" Label="Status"
+               Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:160px">
+        @foreach (var s in Enum.GetValues<AdjustmentStatus>())
+        {
+            <MudSelectItem T="AdjustmentStatus?" Value="s">@EnumDisplay.Label(s)</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="AdjustmentListItemDto" Load="LoadAsync" Search="@Search" HasFilters="HasFilters"
+            OnClearFilters="ClearFilters" OnRowClick="@(r => Navigation.NavigateTo($"/adjustments/{r.StockAdjustmentId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.AdjustmentNumber" Title="Number" />
+        <PropertyColumn Property="x => x.CreatedAt" Title="Date">
+            <CellTemplate>@Fmt.Date(context.Item.CreatedAt, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.Reason" Title="Reason">
+            <CellTemplate>@AdjustmentLabels.Reason(context.Item.Reason)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.LineCount" Title="Lines" CellClass="sf-num" HeaderClass="sf-num" />
+        <PropertyColumn Property="x => x.ValueOfChange" Title="Value of change" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@AdjustmentLabels.SignedMoney(context.Item.ValueOfChange)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Status" Title="Status">
+            <CellTemplate><StatusBadge Status="context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.CreatedByName" Title="Created by" />
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="@EmptyMessage" Icon="@Icons.Material.Outlined.Tune">
+            <Action>
+                @if (CurrentUser.HasPermission(Permissions.AdjustmentsCreate))
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/adjustments/new">New adjustment</MudButton>
+                }
+            </Action>
+        </EmptyState>
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private static readonly IReadOnlyList<string> FilterKeys = ["warehouseId", "reason", "status"];
+
+    private readonly List<BreadcrumbItem> _crumbs = [new("Inventory", null, disabled: true), new("Adjustments", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+    [SupplyParameterFromQuery(Name = "warehouseId")] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = "reason")] public string? Reason { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    [SupplyParameterFromQuery(Name = "search")] public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+
+    private sealed record TabDef(AdjustmentListTab Tab, string Label);
+
+    private List<TabDef> _tabs = [];
+    private SfDataGrid<AdjustmentListItemDto>? _grid;
+    private AdjustmentFilter _filter = new();
+    private string? _loadedKey;
+
+    private AdjustmentReason? ReasonValue => Enum.TryParse<AdjustmentReason>(Reason, out var r) ? r : null;
+    private AdjustmentStatus? StatusValue => Enum.TryParse<AdjustmentStatus>(Status, out var s) ? s : null;
+    private int ActiveIndex => Math.Max(0, _tabs.FindIndex(t => t.Tab == _filter.Tab));
+
+    private bool HasFilters => WarehouseId is not null || ReasonValue is not null || StatusValue is not null
+                               || !string.IsNullOrWhiteSpace(Search) || _filter.From is not null || _filter.To is not null;
+
+    private string EmptyMessage => _filter.Tab switch
+    {
+        AdjustmentListTab.AwaitingApproval => "Nothing is waiting for your approval.",
+        AdjustmentListTab.MyDrafts => "You have no draft adjustments.",
+        _ => "Adjustments correct stock for counts, damage, loss and opening balances. None yet.",
+    };
+
+    protected override void OnInitialized()
+    {
+        _tabs = [new(AdjustmentListTab.All, "All")];
+        if (CurrentUser.HasPermission(Permissions.AdjustmentsApprove)) _tabs.Add(new(AdjustmentListTab.AwaitingApproval, "To approve"));
+        if (CurrentUser.HasPermission(Permissions.AdjustmentsCreate)) _tabs.Add(new(AdjustmentListTab.MyDrafts, "Drafts (mine)"));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var tab = AdjustmentListTabs.FromSlug(Tab);
+        if (_tabs.All(t => t.Tab != tab)) tab = AdjustmentListTab.All;
+        _filter = new AdjustmentFilter
+        {
+            Tab = tab,
+            WarehouseId = WarehouseId,
+            Reason = ReasonValue,
+            Status = StatusValue,
+            From = UrlState.GetDate(Navigation, "from"),
+            To = UrlState.GetDate(Navigation, "to"),
+        };
+        var key = $"{_filter}|{Search}";
+        if (_loadedKey is not null && key != _loadedKey && _grid is not null) await _grid.Reload();
+        _loadedKey = key;
+    }
+
+    private Task<PagedResult<AdjustmentListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) =>
+        Adjustments.ListAsync(_filter, request, ct);
+
+    private void OnTabChanged(int index)
+    {
+        var tab = _tabs[Math.Clamp(index, 0, _tabs.Count - 1)].Tab;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["tab"] = AdjustmentListTabs.ToSlug(tab), ["page"] = null });
+    }
+
+    private void SetFilter(string key, object? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?>
+        {
+            ["warehouseId"] = null, ["reason"] = null, ["status"] = null, ["search"] = null, ["from"] = null, ["to"] = null, ["page"] = null,
+        });
+}

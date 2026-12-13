@@ -1,0 +1,594 @@
+@page "/adjustments/new"
+@page "/adjustments/{Id:int}/edit"
+@attribute [Authorize(Policy = Permissions.AdjustmentsCreate)]
+@using StockFlow.Application.Adjustments.Contracts
+@using StockFlow.Domain.Enums
+@using StockFlow.Domain.Workflows
+@implements IDisposable
+@inject IStockAdjustmentService Adjustments
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+@inject IBusinessClock Clock
+@*
+  S-24 Adjustment form (screen design "New adjustment"). The page only collects input and checks formats (UI-R5);
+  resulting change, values, unit-cost need and the approval hint come from IStockAdjustmentService.PreviewAsync (UI-R2).
+*@
+
+<PageTitle>@Title · StockFlow</PageTitle>
+
+<NavigationLock ConfirmExternalNavigation="IsDirty" OnBeforeInternalNavigation="OnBeforeNavigationAsync" />
+
+@if (_loadError is not null)
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" />
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_loading)
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" />
+    <div class="sf-skeleton" aria-busy="true">
+        <MudSkeleton Height="120px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" />
+    </div>
+}
+else if (_existing is not null && !_existing.AllowedActions.Contains(DocumentActions.Edit))
+{
+    <PageHeader Title="@_existing.AdjustmentNumber" Breadcrumbs="_crumbs" Status="_existing.Status" />
+    <EmptyState Title="This adjustment can't be edited" Message="@($"Only Draft adjustments you may change can be edited. {_existing.AdjustmentNumber} is {EnumDisplay.Label(_existing.Status)}.")">
+        <Action><MudButton Variant="Variant.Outlined" Color="Color.Primary" Href="@($"/adjustments/{_existing.StockAdjustmentId}")">Open adjustment</MudButton></Action>
+    </EmptyState>
+}
+else
+{
+    <PageHeader Title="@Title" Breadcrumbs="_crumbs" Status="AdjustmentStatus.Draft">
+        <Actions>
+            <MudButton Variant="Variant.Outlined" Color="Color.Default" DropShadow="false" OnClick="Cancel" Disabled="_saving">Cancel</MudButton>
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" DropShadow="false" OnClick="SaveDraftAsync" Disabled="_saving">
+                @if (_saving)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                }
+                Save draft
+            </MudButton>
+            @if (CanSubmit)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SubmitAsync" Disabled="_saving">
+                    @(_preview?.RequiresApproval == true ? "Submit for approval" : "Submit")
+                </MudButton>
+            }
+        </Actions>
+    </PageHeader>
+
+    @if (_existing?.RejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>Rejected</strong> by @(_existing.RejectedByName ?? "an approver")@(_existing.RejectedAt is { } at ? $" on {Fmt.Date(at, Clock)}" : ""): @_existing.RejectedReason
+        </MudAlert>
+    }
+
+    @if (_saveError is not null)
+    {
+        <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <span class="sf-preline">@ErrorMessages.For(_saveError)</span>
+            @if (FieldError("lines") is { } linesError)
+            {
+                <div>@linesError</div>
+            }
+            @if (ErrorMessages.IsVersionConflict(_saveError) && Id is not null)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" Class="ml-2" OnClick="ReloadAfterConflictAsync">Reload</MudButton>
+            }
+        </MudAlert>
+    }
+
+    <MudPaper Class="sf-card pa-4 mb-4" Elevation="0">
+        <MudGrid Spacing="3">
+            <MudItem xs="12" md="4">
+                <WarehouseSelect @key="_warehouseKey" Value="_warehouseId" ValueChanged="OnWarehouseChangedAsync" Required="true" Disabled="_saving" />
+                @if (FieldError("warehouseId") is { } we)
+                {
+                    <div class="sf-field-error">@we</div>
+                }
+            </MudItem>
+            <MudItem xs="12" md="4">
+                <MudSelect T="AdjustmentReason?" Value="_reason" ValueChanged="OnReasonChanged" Label="Reason" Variant="Variant.Outlined"
+                           Margin="Margin.Dense" Required="true" Disabled="_saving" Error="@(FieldError("reason") is not null)" ErrorText="@FieldError("reason")">
+                    @foreach (var r in _options?.Reasons ?? [])
+                    {
+                        <MudSelectItem T="AdjustmentReason?" Value="r">@AdjustmentLabels.Reason(r)</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" md="4">
+                <div class="sf-caption sf-text-secondary mb-1">Entry mode</div>
+                <MudToggleGroup T="AdjustmentLineMode" Value="_mode" ValueChanged="OnModeChanged" Color="Color.Primary" Size="Size.Small"
+                                Disabled="_saving" Outlined="true" Delimiters="true" aria-label="Entry mode">
+                    <MudToggleItem Value="AdjustmentLineMode.Counted" Text="Counted quantity" />
+                    <MudToggleItem Value="AdjustmentLineMode.Change" Text="Change" />
+                </MudToggleGroup>
+            </MudItem>
+            <MudItem xs="12">
+                <MudTextField T="string" Value="_notes" ValueChanged="OnNotesChanged" Label="Notes" Variant="Variant.Outlined" Lines="2"
+                              MaxLength="1000" Immediate="true" Disabled="_saving" Required="@(_reason == AdjustmentReason.Other)"
+                              HelperText="@(_reason == AdjustmentReason.Other ? "Required for reason Other" : "Optional for this reason; required for Other")"
+                              Error="@(FieldError("notes") is not null)" ErrorText="@FieldError("notes")" />
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <MudPaper Class="sf-card mb-4" Elevation="0">
+        <div class="d-flex align-center pa-4">
+            <h2 class="sf-section-title mb-0">Lines</h2>
+            <MudSpacer />
+            <span class="sf-caption sf-text-secondary">@(_warehouseId is null ? "Choose a warehouse to add products" : "")</span>
+        </div>
+        <table class="sf-lines-table">
+            <thead>
+                <tr>
+                    <th class="sf-col-product">Product</th>
+                    <th>Unit</th>
+                    <th class="sf-num">On hand now</th>
+                    <th class="sf-num">@(_mode == AdjustmentLineMode.Counted ? "Counted" : "Change")</th>
+                    @if (_mode == AdjustmentLineMode.Counted)
+                    {
+                        <th class="sf-num">Change</th>
+                    }
+                    @if (ShowUnitCost)
+                    {
+                        <th class="sf-num">Unit cost</th>
+                    }
+                    <th class="sf-num">Value</th>
+                    <th aria-label="Remove"></th>
+                </tr>
+            </thead>
+            <tbody>
+                @for (var i = 0; i < _lines.Count; i++)
+                {
+                    var line = _lines[i];
+                    var index = i;
+                    var preview = PreviewFor(line);
+                    <tr @key="line">
+                        <td class="sf-col-product">
+                            <div><strong>@line.Product.Sku</strong> · @line.Product.Name</div>
+                            <div class="sf-caption sf-text-secondary">
+                                @((preview?.AverageCost ?? line.Product.AverageCost) is { } avg ? $"Avg cost {Fmt.Price(avg)}" : "No average cost yet")
+                            </div>
+                            @if (FieldError($"lines[{index}].productId") is { } pe)
+                            {
+                                <div class="sf-field-error">@pe</div>
+                            }
+                        </td>
+                        <td class="sf-line-total">@line.Product.UnitCode</td>
+                        <td class="sf-num sf-line-total">@Fmt.Qty(preview?.CurrentOnHand ?? line.Product.OnHand)</td>
+                        <td class="sf-num" style="width:150px">
+                            @if (_mode == AdjustmentLineMode.Counted)
+                            {
+                                <QuantityInput Value="line.Counted" ValueChanged="@(v => OnLineChanged(line, () => line.Counted = v))" AllowZero="true"
+                                               AllowDecimal="line.Product.AllowsDecimal" Disabled="_saving" Label="@null" />
+                                @if (FieldError($"lines[{index}].countedQuantity") is { } ce)
+                                {
+                                    <div class="sf-field-error">@ce</div>
+                                }
+                            }
+                            else
+                            {
+                                <MudNumericField T="decimal?" Value="line.Change" ValueChanged="@(v => OnLineChanged(line, () => line.Change = v))"
+                                                 Variant="Variant.Outlined" Margin="Margin.Dense" HideSpinButtons="true" Culture="Fmt.Culture"
+                                                 Format="@(line.Product.AllowsDecimal ? "+0.####;-0.####;0" : "+0;-0;0")" Class="sf-num-input"
+                                                 Validation="@(new Func<decimal?, string?>(v => ValidateChange(v, line.Product.AllowsDecimal)))"
+                                                 Disabled="_saving" aria-label="Change" />
+                                @if (FieldError($"lines[{index}].quantityChange") is { } che)
+                                {
+                                    <div class="sf-field-error">@che</div>
+                                }
+                            }
+                        </td>
+                        @if (_mode == AdjustmentLineMode.Counted)
+                        {
+                            <td class="sf-num sf-line-total"><span class="@AdjustmentLabels.SignClass(preview?.ResultingChange)">@AdjustmentLabels.SignedQty(preview?.ResultingChange)</span></td>
+                        }
+                        @if (ShowUnitCost)
+                        {
+                            <td class="sf-num" style="width:140px">
+                                @if (preview?.UnitCostRequired == true)
+                                {
+                                    <MoneyInput Value="line.UnitCost" ValueChanged="@(v => OnLineChanged(line, () => line.UnitCost = v))" Required="true" Disabled="_saving" />
+                                }
+                                @if (FieldError($"lines[{index}].unitCost") is { } ue)
+                                {
+                                    <div class="sf-field-error">@ue</div>
+                                }
+                            </td>
+                        }
+                        <td class="sf-num sf-line-total">@(preview?.Value is { } v ? AdjustmentLabels.SignedMoney(v) : "—")</td>
+                        <td class="sf-line-total">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Close" Size="Size.Small" aria-label="@($"Remove {line.Product.Sku}")"
+                                           OnClick="@(() => RemoveLine(line))" Disabled="_saving" />
+                        </td>
+                    </tr>
+                }
+                <tr>
+                    <td class="sf-col-product" colspan="2">
+                        <MudAutocomplete @ref="_adder" T="AdjustmentProductOptionDto" Value="null" ValueChanged="AddProductAsync" SearchFunc="SearchProductsAsync"
+                                         ToStringFunc="@(p => p is null ? null : $"{p.Sku} · {p.Name}")" Placeholder="Type SKU, name or scan barcode"
+                                         Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="250" MaxItems="20" Strict="true"
+                                         Disabled="@(_warehouseId is null || _saving)" ResetValueOnEmptyText="true" aria-label="Add product">
+                            <ItemTemplate Context="p">
+                                <div class="sf-picker-item">
+                                    <div><strong>@p.Sku</strong> · @p.Name</div>
+                                    <div class="sf-caption sf-text-secondary">@p.UnitCode · On hand @Fmt.Qty(p.OnHand) · Available @Fmt.Qty(p.Available)</div>
+                                </div>
+                            </ItemTemplate>
+                            <NoItemsTemplate><div class="pa-2 sf-text-secondary">No products match</div></NoItemsTemplate>
+                        </MudAutocomplete>
+                    </td>
+                    <td colspan="6"></td>
+                </tr>
+            </tbody>
+        </table>
+        @if (_lines.Count == 0)
+        {
+            <div class="pa-4 sf-text-secondary">Add at least one product. @(_mode == AdjustmentLineMode.Counted ? "Enter the quantity you counted; the change is worked out from on hand." : "Enter the change: positive adds stock, negative removes it.")</div>
+        }
+    </MudPaper>
+
+    <MudGrid Spacing="3">
+        <MudItem xs="12" md="8">
+            @if (_preview is not null && _lines.Count > 0)
+            {
+                <MudAlert Severity="@(_preview.RequiresApproval ? Severity.Warning : Severity.Info)" Variant="Variant.Text" Class="sf-card">
+                    @if (_preview.RequiresApproval)
+                    {
+                        <strong>Approval needed. </strong>
+                    }
+                    @_preview.ApprovalHint
+                </MudAlert>
+            }
+        </MudItem>
+        <MudItem xs="12" md="4">
+            <MudPaper Class="sf-card pa-4" Elevation="0">
+                <div class="sf-totals-row"><span class="sf-text-secondary">Lines</span><span class="sf-num">@_lines.Count</span></div>
+                <div class="sf-totals-row"><span class="sf-text-secondary">Decrease value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(_preview?.DecreaseValue ?? 0)</span></div>
+                <div class="sf-totals-row"><span class="sf-text-secondary">Increase value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(_preview?.IncreaseValue ?? 0)</span></div>
+                <div class="sf-totals-row sf-totals-grand"><span>Net change in value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(_preview?.NetValue ?? 0)</span></div>
+                <div class="sf-caption sf-text-secondary mt-2">Preview; saved values come from the server.</div>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+@code {
+    [Parameter] public int? Id { get; set; }
+
+    private sealed class LineModel(AdjustmentProductOptionDto product)
+    {
+        public AdjustmentProductOptionDto Product { get; } = product;
+        public decimal? Counted { get; set; }
+        public decimal? Change { get; set; }
+        public decimal? UnitCost { get; set; }
+    }
+
+    private List<BreadcrumbItem> _crumbs = [];
+    private AdjustmentFormOptionsDto? _options;
+    private AdjustmentDto? _existing;
+    private bool _loading = true;
+    private Exception? _loadError;
+    private Exception? _saveError;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private bool _saving;
+    private bool _dirty;
+    private bool _leaving;
+
+    private int? _warehouseId;
+    private int _warehouseKey;
+    private AdjustmentReason? _reason;
+    private string? _notes;
+    private AdjustmentLineMode _mode = AdjustmentLineMode.Change;
+    private readonly List<LineModel> _lines = [];
+    private MudAutocomplete<AdjustmentProductOptionDto>? _adder;
+
+    private AdjustmentPreviewDto? _preview;
+    private CancellationTokenSource? _previewCts;
+
+    private string Title => _existing?.AdjustmentNumber ?? "New adjustment";
+    private bool IsDirty => _dirty && !_leaving;
+    private bool CanSubmit => _existing is null || _existing.AllowedActions.Contains(DocumentActions.Submit);
+    private bool ShowUnitCost => _preview?.Lines.Any(l => l.UnitCostRequired) == true || _lines.Any(l => l.UnitCost is not null);
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loading = true;
+        _loadError = null;
+        try
+        {
+            _options = await Adjustments.GetFormOptionsAsync();
+            _lines.Clear();
+            if (Id is { } id)
+            {
+                _existing = await Adjustments.GetAsync(id);
+                _warehouseId = _existing.Warehouse.WarehouseId;
+                _reason = _existing.Reason;
+                _notes = _existing.Notes;
+                _mode = _existing.Lines.FirstOrDefault()?.Mode ?? DefaultMode(_existing.Reason);
+                foreach (var l in _existing.Lines)
+                {
+                    var product = new AdjustmentProductOptionDto(l.ProductId, l.Sku, l.ProductName, l.UnitCode, l.AllowsDecimal,
+                        l.CurrentOnHand ?? 0, l.CurrentOnHand ?? 0, l.AverageCost, true);
+                    _lines.Add(new LineModel(product) { Counted = l.CountedQuantity, Change = l.QuantityChange, UnitCost = l.UnitCost });
+                }
+            }
+            else
+            {
+                _existing = null;
+            }
+            _crumbs =
+            [
+                new("Inventory", null, disabled: true), new("Adjustments", "/adjustments"),
+                new(_existing is null ? "New adjustment" : $"{_existing.AdjustmentNumber} · Edit", null, disabled: true),
+            ];
+            _dirty = false;
+            _loading = false;
+            await RefreshPreviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+            _loading = false;
+        }
+    }
+
+    private static AdjustmentLineMode DefaultMode(AdjustmentReason? reason) =>
+        reason == AdjustmentReason.CountCorrection ? AdjustmentLineMode.Counted : AdjustmentLineMode.Change;
+
+    // ------------------------------------------------------------------ input handlers
+
+    private async Task OnWarehouseChangedAsync(int? value)
+    {
+        if (value == _warehouseId) return;
+        if (_lines.Count > 0)
+        {
+            var ok = await Dialogs.ShowMessageBoxAsync("Change warehouse?",
+                "Changing the warehouse clears the lines you have added, because on hand and costs differ per warehouse.",
+                yesText: "Change and clear lines", cancelText: "Keep warehouse");
+            if (ok != true)
+            {
+                _warehouseKey++;
+                return;
+            }
+            _lines.Clear();
+        }
+        _warehouseId = value;
+        MarkDirty();
+        await RefreshPreviewAsync();
+    }
+
+    private async Task OnReasonChanged(AdjustmentReason? value)
+    {
+        _reason = value;
+        if (_lines.All(l => l.Counted is null && l.Change is null)) _mode = DefaultMode(value);
+        MarkDirty();
+        await RefreshPreviewAsync();
+    }
+
+    private async Task OnModeChanged(AdjustmentLineMode mode)
+    {
+        if (mode == _mode) return;
+        _mode = mode;
+        foreach (var l in _lines)
+        {
+            l.Counted = null;
+            l.Change = null;
+        }
+        MarkDirty();
+        await RefreshPreviewAsync();
+    }
+
+    private void OnNotesChanged(string? value)
+    {
+        _notes = value;
+        MarkDirty();
+    }
+
+    private async Task OnLineChanged(LineModel line, Action apply)
+    {
+        apply();
+        MarkDirty();
+        await RefreshPreviewAsync();
+    }
+
+    private void RemoveLine(LineModel line)
+    {
+        _lines.Remove(line);
+        _fieldErrors = new Dictionary<string, string[]>();
+        MarkDirty();
+        _ = RefreshPreviewAsync();
+    }
+
+    private async Task<IEnumerable<AdjustmentProductOptionDto>> SearchProductsAsync(string? text, CancellationToken ct)
+    {
+        if (_warehouseId is not { } wid) return [];
+        try
+        {
+            var used = _lines.Select(l => l.Product.ProductId).ToHashSet();
+            return (await Adjustments.SearchProductsAsync(wid, text, 20, ct)).Where(p => !used.Contains(p.ProductId));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Toaster.Error(ex);
+            return [];
+        }
+    }
+
+    private async Task AddProductAsync(AdjustmentProductOptionDto? product)
+    {
+        if (product is null || _lines.Any(l => l.Product.ProductId == product.ProductId)) return;
+        _lines.Add(new LineModel(product));
+        MarkDirty();
+        if (_adder is not null) await _adder.ClearAsync();
+        await RefreshPreviewAsync();
+    }
+
+    private void MarkDirty() => _dirty = true;
+
+    /// <summary>Format-only check for a signed change (UI-R5): not 0, at most 4 decimals, whole numbers when the unit requires it.</summary>
+    private static string? ValidateChange(decimal? value, bool allowDecimal)
+    {
+        if (value is null) return null;
+        if (value == 0) return "Change can't be 0.";
+        if (decimal.Round(value.Value, 4) != value.Value) return "At most 4 decimals.";
+        if (!allowDecimal && decimal.Truncate(value.Value) != value.Value) return "Whole numbers only for this unit.";
+        return null;
+    }
+
+    // ------------------------------------------------------------------ preview (server)
+
+    private AdjustmentPreviewLineDto? PreviewFor(LineModel line) => _preview?.Lines.FirstOrDefault(p => p.ProductId == line.Product.ProductId);
+
+    private async Task RefreshPreviewAsync()
+    {
+        _previewCts?.Cancel();
+        if (_warehouseId is null || _reason is null)
+        {
+            _preview = null;
+            return;
+        }
+        var cts = _previewCts = new CancellationTokenSource();
+        try
+        {
+            await Task.Delay(150, cts.Token);
+            var preview = await Adjustments.PreviewAsync(BuildRequest(), cts.Token);
+            if (!cts.IsCancellationRequested)
+            {
+                _preview = preview;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception)
+        {
+            // The preview is advisory; save/submit report real errors.
+        }
+    }
+
+    private AdjustmentSaveRequest BuildRequest() => new()
+    {
+        WarehouseId = _warehouseId ?? 0,
+        Reason = _reason ?? AdjustmentReason.Other,
+        Notes = string.IsNullOrWhiteSpace(_notes) ? null : _notes.Trim(),
+        Lines = _lines.Select(l => new AdjustmentLineRequest
+        {
+            ProductId = l.Product.ProductId,
+            Mode = _mode,
+            CountedQuantity = _mode == AdjustmentLineMode.Counted ? l.Counted : null,
+            QuantityChange = _mode == AdjustmentLineMode.Change ? l.Change : null,
+            UnitCost = l.UnitCost,
+        }).ToList(),
+        RowVersion = _existing?.RowVersion,
+    };
+
+    // ------------------------------------------------------------------ save / submit
+
+    private string? FieldError(string field) => _fieldErrors.TryGetValue(field, out var e) ? string.Join(" ", e) : null;
+
+    /// <summary>Format checks only (required fields); business rules are the server's.</summary>
+    private bool CheckRequired()
+    {
+        var errors = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+        if (_warehouseId is null) errors["warehouseId"] = ["Choose a warehouse."];
+        if (_reason is null) errors["reason"] = ["Choose a reason."];
+        if (_reason == AdjustmentReason.Other && string.IsNullOrWhiteSpace(_notes)) errors["notes"] = ["A note is required for reason Other."];
+        if (_lines.Count == 0) errors["lines"] = ["Add at least one line."];
+        _fieldErrors = errors;
+        if (errors.Count == 0) return true;
+        _saveError = AppException.Validation(errors.Select(e => new StockFlow.Domain.Common.FieldError("validation_failed", e.Key, e.Value[0])).ToList());
+        return false;
+    }
+
+    private async Task<AdjustmentDto?> SaveCoreAsync()
+    {
+        _saveError = null;
+        if (!CheckRequired()) return null;
+        _saving = true;
+        try
+        {
+            var request = BuildRequest();
+            var saved = _existing is null
+                ? await Adjustments.CreateAsync(request)
+                : await Adjustments.UpdateAsync(_existing.StockAdjustmentId, request);
+            _existing = saved;
+            _dirty = false;
+            _fieldErrors = new Dictionary<string, string[]>();
+            return saved;
+        }
+        catch (Exception ex)
+        {
+            _saveError = ex;
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            return null;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    private async Task SaveDraftAsync()
+    {
+        var saved = await SaveCoreAsync();
+        if (saved is null) return;
+        Toaster.Success($"{saved.AdjustmentNumber} saved");
+        Leave($"/adjustments/{saved.StockAdjustmentId}");
+    }
+
+    private async Task SubmitAsync()
+    {
+        var saved = await SaveCoreAsync();
+        if (saved is null) return;
+
+        var effect = string.Join(", ", saved.Lines.Select(l => $"{AdjustmentLabels.SignedQty(l.ResultingChange)} {l.UnitCode} of {l.Sku}"));
+        var message = saved.RequiresApproval
+            ? $"{saved.ApprovalReason}\n\nRequested change at {saved.Warehouse.Name}: {effect}."
+            : $"This changes stock at {saved.Warehouse.Name} now: {effect}.";
+        AdjustmentDto? result = null;
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions(
+            $"Submit {saved.AdjustmentNumber}", message,
+            ConfirmText: saved.RequiresApproval ? "Submit for approval" : "Submit and post",
+            OnConfirm: async ctx => result = await Adjustments.SubmitAsync(saved.StockAdjustmentId, saved.RowVersion, ctx.IdempotencyKey)));
+        if (confirmed is null || result is null)
+        {
+            // Saved as a draft but not submitted: continue editing the saved document.
+            if (Id is null) Navigation.NavigateTo($"/adjustments/{saved.StockAdjustmentId}/edit", new NavigationOptions { ReplaceHistoryEntry = true });
+            return;
+        }
+        Toaster.Success(result.Status == AdjustmentStatus.Posted ? $"{result.AdjustmentNumber} posted" : $"{result.AdjustmentNumber} submitted for approval");
+        Leave($"/adjustments/{result.StockAdjustmentId}");
+    }
+
+    private async Task ReloadAfterConflictAsync()
+    {
+        _saveError = null;
+        await LoadAsync();
+    }
+
+    private void Cancel() => Navigation.NavigateTo(_existing is null ? "/adjustments" : $"/adjustments/{_existing.StockAdjustmentId}");
+
+    private void Leave(string url)
+    {
+        _leaving = true;
+        Navigation.NavigateTo(url);
+    }
+
+    private async Task OnBeforeNavigationAsync(LocationChangingContext context)
+    {
+        if (!IsDirty) return;
+        if (context.TargetLocation.Contains($"/adjustments/{_existing?.StockAdjustmentId}/edit", StringComparison.OrdinalIgnoreCase)) return;
+        var leave = await Dialogs.ShowMessageBoxAsync("Leave without saving?", "You have unsaved changes on this adjustment. They will be lost.",
+            yesText: "Leave", cancelText: "Stay");
+        if (leave != true) context.PreventNavigation();
+        else _leaving = true;
+    }
+
+    public void Dispose() => _previewCts?.Cancel();
+}

@@ -58,8 +58,13 @@ public sealed class StockFlowWebFactory : WebApplicationFactory<Program>, IAsync
         return client;
     }
 
-    /// <summary>A DI scope whose ICurrentUser is the given seeded user (or anonymous): for service-level tests.</summary>
-    public async Task<AsyncServiceScope> ScopeForAsync(string? email)
+    /// <summary>
+    /// A DI scope whose ICurrentUser is the given seeded user (or anonymous), marked as an operation scope: services
+    /// resolve to their real implementations and share this scope's DbContext — as code inside a service does.
+    /// With <paramref name="operation"/> false the scope behaves like a Blazor circuit or controller: services are
+    /// operation proxies and every call gets its own scope.
+    /// </summary>
+    public async Task<AsyncServiceScope> ScopeForAsync(string? email, bool operation = true)
     {
         var scope = Services.CreateAsyncScope();
         var principal = new ClaimsPrincipal(new ClaimsIdentity());
@@ -70,6 +75,7 @@ public sealed class StockFlowWebFactory : WebApplicationFactory<Program>, IAsync
             principal = await scope.ServiceProvider.GetRequiredService<IUserClaimsPrincipalFactory<ApplicationUser>>().CreateAsync(user);
         }
         scope.ServiceProvider.GetRequiredService<CurrentUser>().Impersonate(principal);
+        scope.ServiceProvider.GetRequiredService<StockFlow.Application.Common.OperationScopeMarker>().IsActive = operation;
         return scope;
     }
 

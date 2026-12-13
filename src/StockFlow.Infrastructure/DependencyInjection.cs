@@ -50,6 +50,7 @@ public static class DependencyInjection
 
         services.AddScoped<CurrentUser>();
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<CurrentUser>());
+        services.AddScoped<IPrincipalAccessor>(sp => sp.GetRequiredService<CurrentUser>());
         services.AddScoped<IRequestContext, HttpRequestContext>();
 
         AddIdentity(services, secureCookies);

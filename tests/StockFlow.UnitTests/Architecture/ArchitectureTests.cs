@@ -119,10 +119,27 @@ public class ArchitectureTests
             .Where(t => t is { IsClass: true, IsAbstract: false } && t.Name.EndsWith("Service", StringComparison.Ordinal))
             .SelectMany(t => t.GetInterfaces()
                 .Where(i => i.Namespace?.StartsWith("StockFlow.Application", StringComparison.Ordinal) == true)
-                .Where(i => !services.Any(d => d.ServiceType == i && d.ImplementationType == t && d.Lifetime == ServiceLifetime.Scoped))
+                .Where(i => !services.Any(d => d.ServiceType == i && d.Lifetime == ServiceLifetime.Scoped))
                 .Select(i => $"{t.Name} as {i.Name}"))
             .ToList();
         Assert.Empty(missing);
+    }
+
+    [Fact]
+    public async Task Service_calls_from_outside_run_in_their_own_operation_scope()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped<StockFlow.Application.Common.OperationScopeMarker>();
+        services.AddConventionalServices(typeof(ArchitectureTests).Assembly);
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+
+        var probe = scope.ServiceProvider.GetRequiredService<StockFlow.Application.ArchitectureProbe.IProbeService>();
+
+        Assert.IsNotType<StockFlow.Application.ArchitectureProbe.ProbeService>(probe);                // proxy
+        Assert.Equal(1, await probe.CountAsync());            // ran inside an operation scope
+        Assert.Equal(1, probe.Value());
+        await Assert.ThrowsAsync<InvalidOperationException>(probe.FailAsync);  // exceptions are not wrapped
     }
 
     [Fact]

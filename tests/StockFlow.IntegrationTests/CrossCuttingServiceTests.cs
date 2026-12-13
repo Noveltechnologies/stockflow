@@ -103,6 +103,26 @@ public class CrossCuttingServiceTests(StockFlowWebFactory factory)
     }
 
     [Fact]
+    public async Task Concurrent_service_calls_from_one_caller_scope_do_not_share_a_DbContext()
+    {
+        // A Blazor circuit is one DI scope: layout, nav and page load at the same time.
+        await using var circuit = await factory.ScopeForAsync(Users.Inventory, operation: false);
+        var sp = circuit.ServiceProvider;
+
+        var calls = Enumerable.Range(0, 10).SelectMany(_ => new Task[]
+        {
+            sp.GetRequiredService<StockFlow.Application.Navigation.INavBadgeService>().GetCountsAsync(),
+            sp.GetRequiredService<StockFlow.Application.Settings.ISettingsService>().GetAsync(),
+            sp.GetRequiredService<StockFlow.Application.Account.IProfileService>().GetMeAsync(),
+            sp.GetRequiredService<StockFlow.Application.Lookups.IWarehouseLookupService>().GetActiveInScopeAsync(),
+        });
+
+        await Task.WhenAll(calls); // threw "A second operation was started on this context" before operation scopes
+        var me = await sp.GetRequiredService<StockFlow.Application.Account.IProfileService>().GetMeAsync();
+        Assert.Equal("Priya Nair", me.FullName);
+    }
+
+    [Fact]
     public async Task Entity_history_is_returned_in_chronological_order()
     {
         await using var scope = await factory.ScopeForAsync(Users.Admin);

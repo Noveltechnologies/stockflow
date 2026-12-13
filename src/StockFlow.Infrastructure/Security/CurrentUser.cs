@@ -14,7 +14,7 @@ namespace StockFlow.Infrastructure.Security;
 /// HttpContext.User (API controllers, middleware). Roles, permissions and warehouses are loaded from the
 /// database by IUserAccessService (cached per scope).
 /// </summary>
-public sealed class CurrentUser(IHttpContextAccessor http, IServiceProvider services) : ICurrentUser
+public sealed class CurrentUser(IHttpContextAccessor http, IServiceProvider services) : ICurrentUser, IPrincipalAccessor
 {
     private ClaimsPrincipal? _override;
 

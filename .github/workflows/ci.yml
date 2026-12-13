@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: Developer
+          # Throw-away password for the CI service container only.
+          MSSQL_SA_PASSWORD: ${{ secrets.CI_SQL_PASSWORD || 'Ci_Only_Pa55word!' }}
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' || exit 1"
+          --health-interval 10s --health-timeout 5s --health-retries 15 --health-start-period 30s
+    env:
+      STOCKFLOW_TEST_SQL: Server=localhost,1433;User Id=sa;Password=${{ secrets.CI_SQL_PASSWORD || 'Ci_Only_Pa55word!' }};TrustServerCertificate=True;Encrypt=True
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore
+        run: |
+          dotnet restore StockFlow.sln
+          dotnet tool restore
+
+      - name: Build
+        run: dotnet build StockFlow.sln --no-restore -c Release -warnaserror
+
+      - name: Model matches migrations
+        run: dotnet ef migrations has-pending-model-changes --project src/StockFlow.Infrastructure --startup-project src/StockFlow.Web --no-build --configuration Release
+        env:
+          ConnectionStrings__StockFlow: ${{ env.STOCKFLOW_TEST_SQL }};Database=StockFlow_Design
+
+      - name: Unit and architecture tests
+        run: dotnet test tests/StockFlow.UnitTests --no-build -c Release --collect:"XPlat Code Coverage" --results-directory TestResults/unit --logger trx
+
+      - name: Integration tests (SQL Server 2022)
+        run: dotnet test tests/StockFlow.IntegrationTests --no-build -c Release --collect:"XPlat Code Coverage" --results-directory TestResults/integration --logger trx
+
+      - name: Coverage report
+        if: always()
+        run: |
+          dotnet tool install --global dotnet-reportgenerator-globaltool --version 5.4.*
+          reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:TestResults/coverage -reporttypes:"MarkdownSummaryGithub;Cobertura"
+          cat TestResults/coverage/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: TestResults
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Web image
+        run: docker build -t stockflow-web:${{ github.sha }} .

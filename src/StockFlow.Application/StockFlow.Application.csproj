@@ -8,7 +8,6 @@
     <!-- Excel export of reports and the audit log (MIT). -->
     <PackageReference Include="ClosedXML" Version="0.105.1" />
     <!-- EF Core abstractions only (no SQL Server provider): services work against IStockFlowDbContext. -->
-    <PackageReference Include="ClosedXML" Version="0.105.1" />
     <PackageReference Include="CsvHelper" Version="33.1.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
     <!-- IdentityUser/IdentityRole/UserManager types (no ASP.NET Core dependency). -->

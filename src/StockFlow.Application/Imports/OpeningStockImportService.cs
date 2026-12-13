@@ -1,20 +1,35 @@
 using Microsoft.EntityFrameworkCore;
 using StockFlow.Application.Abstractions;
+using StockFlow.Application.Auditing;
 using StockFlow.Application.Common;
+using StockFlow.Application.Inventory.Posting;
 using StockFlow.Application.MasterData;
+using StockFlow.Application.Numbering;
 using StockFlow.Application.Security;
+using StockFlow.Domain.Audit;
 using StockFlow.Domain.Common;
+using StockFlow.Domain.Enums;
+using StockFlow.Domain.Inventory;
 
 namespace StockFlow.Application.Imports;
 
 /// <summary>
-/// Dry-run validation of opening-stock rows (BR-ADJ-06, BR-GEN-07). The commit needs the posting engine and is
-/// implemented by the adjustments module: replace <see cref="CommitAsync"/> (and set <see cref="CommitAvailable"/>)
-/// there — keep this class name so the convention registration stays unique.
+/// Opening-stock import (M3-09, BR-ADJ-06, BR-GEN-07): dry-run validation of every row, and the commit, which creates
+/// one Opening Stock adjustment per warehouse and posts each through the posting engine — all or nothing, in one
+/// transaction (the import wizard's, or its own when called directly).
 /// </summary>
-public sealed class OpeningStockImportService(IStockFlowDbContext db, ICurrentUser user, IAuthorizationGuard guard) : IOpeningStockImporter
+public sealed class OpeningStockImportService(
+    IStockFlowDbContext db,
+    ICurrentUser user,
+    IAuthorizationGuard guard,
+    IAuditWriter audit,
+    IDocumentNumberService numbers,
+    IBusinessClock clock,
+    IPostingService posting) : IOpeningStockImporter
 {
-    public bool CommitAvailable => false;
+    public const string AdjustmentEntityType = "StockAdjustment";
+
+    public bool CommitAvailable => true;
 
     public async Task<IReadOnlyList<ImportRowError>> ValidateAsync(IReadOnlyList<OpeningStockImportRow> rows, CancellationToken cancellationToken = default)
     {
@@ -82,10 +97,81 @@ public sealed class OpeningStockImportService(IStockFlowDbContext db, ICurrentUs
         return errors;
     }
 
-    public Task<int> CommitAsync(IReadOnlyList<OpeningStockImportRow> rows, CancellationToken cancellationToken = default)
+    public async Task<int> CommitAsync(IReadOnlyList<OpeningStockImportRow> rows, CancellationToken cancellationToken = default)
     {
         guard.Require(Permissions.InventoryOpeningStock);
-        throw new AppException(ErrorCodes.InvalidTransition,
-            "Opening stock import is not available yet: it needs the stock posting engine. The check (dry run) works; commit will follow with the adjustments module.");
+        ArgumentNullException.ThrowIfNull(rows);
+        if (rows.Count == 0) throw AppException.Validation("file", "The file has no data rows.");
+
+        return await db.ExecuteInTransactionAsync(async ct =>
+        {
+            // Validate again inside the transaction (rows may have changed since the dry run).
+            var errors = await ValidateAsync(rows, ct);
+            if (errors.Count > 0)
+                throw new AppException(ErrorCodes.ValidationFailed,
+                    $"The file has errors in {errors.Select(e => e.Row).Distinct().Count()} row(s); nothing was imported.",
+                    errors.OrderBy(e => e.Row).Take(100).Select(e => new FieldError(ErrorCodes.ValidationFailed, e.Column, $"Row {e.Row}: {e.Message}")).ToList());
+
+            var skus = rows.Select(r => MasterDataRules.NormalizeSku(r.Sku)).Distinct().ToList();
+            var codes = rows.Select(r => MasterDataRules.NormalizeCode(r.WarehouseCode)).Distinct().ToList();
+            var productIds = await db.Products.AsNoTracking().Where(p => skus.Contains(p.Sku))
+                .ToDictionaryAsync(p => p.Sku, p => p.ProductId, StringComparer.OrdinalIgnoreCase, ct);
+            var warehouseIds = await db.Warehouses.AsNoTracking().Where(w => codes.Contains(w.Code))
+                .ToDictionaryAsync(w => w.Code, w => w.WarehouseId, StringComparer.OrdinalIgnoreCase, ct);
+
+            var userId = user.RequireUserId();
+            var posted = 0;
+            foreach (var group in rows.GroupBy(r => warehouseIds[MasterDataRules.NormalizeCode(r.WarehouseCode)]).OrderBy(g => g.Key))
+            {
+                var adjustment = new StockAdjustment
+                {
+                    AdjustmentNumber = await numbers.NextAsync(DocumentType.ADJ, ct),
+                    WarehouseId = group.Key,
+                    Reason = AdjustmentReason.OpeningStock,
+                    Notes = "Opening stock import",
+                    Items = group.Select(r => new StockAdjustmentItem
+                    {
+                        ProductId = productIds[MasterDataRules.NormalizeSku(r.Sku)],
+                        Mode = AdjustmentLineMode.Change,
+                        QuantityChange = ParseDecimal(r.Quantity),
+                        UnitCost = ParseDecimal(r.UnitCost),
+                        OnHandAtSubmit = 0,
+                    }).ToList(),
+                };
+                db.StockAdjustments.Add(adjustment);
+                await db.SaveChangesAsync(ct);
+                var key = adjustment.StockAdjustmentId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                audit.Write(AuditActions.Create, AdjustmentEntityType, key,
+                    $"{adjustment.AdjustmentNumber} created by opening stock import ({adjustment.Items.Count} line(s))",
+                    new { adjustment.WarehouseId, adjustment.Reason, Lines = adjustment.Items.Count, Source = "import" });
+
+                adjustment.Submit(userId, clock.UtcNow, requiresApproval: false); // BR-ADJ-06: posts without approval
+                var result = await posting.PostAsync(new PostingRequest
+                {
+                    SourceType = PostingSourceType.StockAdjustment,
+                    SourceId = adjustment.StockAdjustmentId,
+                    IdempotencyKey = Guid.NewGuid(),
+                    DocumentNumber = adjustment.AdjustmentNumber,
+                    Lines = adjustment.Items.Select(i => new PostingLine
+                    {
+                        SourceLineId = i.StockAdjustmentItemId, ProductId = i.ProductId, WarehouseId = adjustment.WarehouseId,
+                        TransactionType = TransactionType.OpeningStock, Quantity = i.QuantityChange!.Value, UnitCost = i.UnitCost,
+                        UpdatesAverageCost = true,
+                    }).ToList(),
+                }, ct);
+                foreach (var item in adjustment.Items)
+                {
+                    item.PostedQuantityChange = item.QuantityChange;
+                    item.UnitCost = result.LineFor(item.StockAdjustmentItemId).UnitCost;
+                }
+                audit.Write(AuditActions.Post, AdjustmentEntityType, key, $"{adjustment.AdjustmentNumber} posted by opening stock import");
+                await db.SaveChangesAsync(ct);
+                posted += adjustment.Items.Count;
+            }
+            return posted;
+        }, cancellationToken);
     }
+
+    private static decimal ParseDecimal(string? value) =>
+        ImportValueParser.TryDecimal(value, out var parsed) && parsed is { } v ? v : throw new InvalidOperationException($"'{value}' was validated as a number.");
 }

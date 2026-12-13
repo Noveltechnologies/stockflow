@@ -27,8 +27,7 @@ public sealed record OpeningStockImportRow(int Row, string? Sku, string? Warehou
 /// Opening-stock import (template: Sku, WarehouseCode, Quantity, UnitCost). The import wizard calls
 /// <see cref="ValidateAsync"/> for the dry run and <see cref="CommitAsync"/> for the commit, inside one transaction.
 /// Commit must create one Opening Stock adjustment per warehouse and post it through the posting service
-/// (BR-ADJ-06); it is implemented by the adjustments module. Until then the master-data implementation
-/// (OpeningStockImportService) validates every row and its commit throws a clear "not available yet" error.
+/// (BR-ADJ-06); OpeningStockImportService implements both (the commit was added by the adjustments module).
 /// </summary>
 public interface IOpeningStockImporter
 {
@@ -67,7 +66,7 @@ public static class ImportCatalog
             ["Code", "Name", "ContactPerson", "Phone", "Email", .. Address.Select(a => "Billing" + a), .. Address.Select(a => "Shipping" + a)],
             ["Code", "Name"], "/customers", Permissions.ImportRun, true),
         new(ImportEntity.OpeningStock, "opening-stock", "Opening stock", ["Sku", "WarehouseCode", "Quantity", "UnitCost"],
-            ["Sku", "WarehouseCode", "Quantity", "UnitCost"], "/inventory", Permissions.InventoryOpeningStock, false),
+            ["Sku", "WarehouseCode", "Quantity", "UnitCost"], "/inventory", Permissions.InventoryOpeningStock, true),
     ];
 
     public static ImportEntityInfo? Find(string? slug) =>

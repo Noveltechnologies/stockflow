@@ -287,7 +287,7 @@ public class MasterDataServiceTests(StockFlowWebFactory factory)
     }
 
     [Fact]
-    public async Task Opening_stock_import_validates_rows_but_commit_is_not_available_yet()
+    public async Task Opening_stock_import_validates_rows_and_commit_is_available()
     {
         var product = await factory.CreateProductAsync();
         var csv = Encoding.UTF8.GetBytes($"Sku,WarehouseCode,Quantity,UnitCost\n{product.Sku},MAIN,1.5,2\nNOPE,MAIN,1,1\n");
@@ -298,6 +298,6 @@ public class MasterDataServiceTests(StockFlowWebFactory factory)
         Assert.Contains(dry.Errors, e => e.Row == 2 && e.Column == "Quantity"); // unit has no decimals
         Assert.Contains(dry.Errors, e => e.Row == 3 && e.Column == "Sku");
         var importer = await AsAsync(Users.Inventory, sp => Task.FromResult(Svc<IOpeningStockImporter>(sp).CommitAvailable));
-        Assert.False(importer);
+        Assert.True(importer); // the adjustments module implements the commit (M3-09)
     }
 }

@@ -1,9 +1,6 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -16,11 +13,18 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- Use the shared ASP.NET framework (as the Web host does) so framework packages pulled in transitively
+         by MudBlazor, e.g. Microsoft.Extensions.Validation 10.0.1, are pruned rather than restored. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\StockFlow.Domain\StockFlow.Domain.csproj" />
     <ProjectReference Include="..\..\src\StockFlow.Application\StockFlow.Application.csproj" />
+    <!-- Referenced only so architecture tests can inspect the assemblies. -->
+    <ProjectReference Include="..\..\src\StockFlow.Infrastructure\StockFlow.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\StockFlow.Api\StockFlow.Api.csproj" />
+    <ProjectReference Include="..\..\src\StockFlow.Web\StockFlow.Web.csproj" />
   </ItemGroup>
 
 </Project>

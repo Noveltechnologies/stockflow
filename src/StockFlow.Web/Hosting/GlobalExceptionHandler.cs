@@ -13,7 +13,9 @@ public sealed class GlobalExceptionHandler(ILogger<GlobalExceptionHandler> logge
 {
     public async ValueTask<bool> TryHandleAsync(HttpContext httpContext, Exception exception, CancellationToken cancellationToken)
     {
-        if (!httpContext.Request.Path.StartsWithSegments("/api")) return false;
+        // UseExceptionHandler("/error") rewrites Request.Path before handlers run: use the original path.
+        var path = httpContext.Features.Get<IExceptionHandlerPathFeature>()?.Path ?? httpContext.Request.Path.Value;
+        if (path is null || !new PathString(path).StartsWithSegments("/api")) return false;
 
         var traceId = httpContext.TraceIdentifier;
         var (status, body) = Map(exception, traceId);

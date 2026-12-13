@@ -13,12 +13,14 @@ public sealed class AuthController(ISignInService signIn, IProfileService profil
 {
     public const string SignInRateLimitPolicy = "sign-in";
 
+    public sealed record SignInResponse(bool SignedIn);
+
     public sealed record SignInRequest([Required, EmailAddress] string Email, [Required] string Password, bool RememberMe = false);
 
     /// <summary>Signs in and sets the auth cookie. One generic message for any wrong email or password.</summary>
     [HttpPost("sign-in")]
     [AllowAnonymous]
-    [ProducesResponseType<ApiResponse<MeDto>>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiResponse<SignInResponse>>(StatusCodes.Status200OK)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> SignIn(SignInRequest request, CancellationToken cancellationToken)
     {
@@ -28,7 +30,7 @@ public sealed class AuthController(ISignInService signIn, IProfileService profil
             var message = result.Outcome == SignInOutcome.RequiresTwoFactor ? "A verification code is required." : result.Message ?? ISignInService.WrongCredentialsMessage;
             return Unauthorized(ApiErrorResponse.From(ErrorCodes.Unauthenticated, message, null, HttpContext.TraceIdentifier));
         }
-        return OkEnvelope(new { signedIn = true }, "Signed in");
+        return OkEnvelope(new SignInResponse(true), "Signed in");
     }
 
     [HttpPost("sign-out")]

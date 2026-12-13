@@ -38,6 +38,7 @@ builder.Services.AddOpenApi();
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddStockFlowRateLimiting(builder.Configuration);
+builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, ApiAuthorizationResultHandler>();
 builder.Services.AddScoped<Toaster>();
 builder.Services.AddScoped<ISettingsServiceAccessor, SettingsServiceAccessor>();
 builder.Services.TryAddScoped<ISearchService, NoOpSearchService>();
@@ -105,7 +106,9 @@ static async Task InitializeDatabaseAsync(WebApplication app)
 {
     var config = app.Configuration;
     var migrate = config.GetValue("Database:MigrateOnStartup", false);
-    var seedDemo = config.GetValue("Seed:DemoData", app.Environment.IsDevelopment());
+    // Demo users have a published password: never seeded outside Development and Testing.
+    var seedDemo = config.GetValue("Seed:DemoData", app.Environment.IsDevelopment())
+                   && (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"));
     if (!migrate && !seedDemo) return;
 
     await using var scope = app.Services.CreateAsyncScope();

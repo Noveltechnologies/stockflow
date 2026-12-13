@@ -1,0 +1,78 @@
+@using StockFlow.Application.MasterData.Units
+@inject IUnitOfMeasureService Units
+@* Add / Edit unit of measure (S-12). *@
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(Unit is null ? "Add unit" : $"Edit unit {Unit.Code}")</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (_errors.Summary is not null && !_errors.Has("code") && !_errors.Has("name") && !_errors.Has("allowsDecimal"))
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mb-3">@_errors.Summary</MudAlert>
+        }
+        <div class="md-fields">
+            <MudTextField T="string" Value="_code" ValueChanged="OnCodeChanged" Label="Code" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Required="true" MaxLength="10" Immediate="true" AutoFocus="true" HelperText="e.g. PCS, KG"
+                          Error="@_errors.Has("code")" ErrorText="@_errors.For("code")" />
+            <MudTextField T="string" @bind-Value="_name" Label="Name" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          Required="true" MaxLength="50" Error="@_errors.Has("name")" ErrorText="@_errors.For("name")" />
+            <div class="md-span-2">
+                <MudCheckBox T="bool" @bind-Value="_allowsDecimal" Label="Decimals allowed (e.g. 2.5 KG)" Color="Color.Primary" Dense="true" />
+                @if (_errors.For("allowsDecimal") is { } e)
+                {
+                    <div class="sf-field-error">@e</div>
+                }
+            </div>
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()" Disabled="_saving">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="SaveAsync" Disabled="_saving">
+            @(Unit is null ? "Add" : "Save")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter] public UnitOfMeasureListItemDto? Unit { get; set; }
+
+    private string? _code;
+    private string? _name;
+    private bool _allowsDecimal;
+    private bool _saving;
+    private readonly FormErrors _errors = new();
+
+    protected override void OnInitialized()
+    {
+        _code = Unit?.Code;
+        _name = Unit?.Name;
+        _allowsDecimal = Unit?.AllowsDecimal ?? false;
+    }
+
+    private void OnCodeChanged(string? value)
+    {
+        _code = value?.ToUpperInvariant();
+        _errors.Clear("code");
+    }
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        _errors.Clear();
+        try
+        {
+            var request = new UnitOfMeasureSaveRequest(_code, _name, _allowsDecimal, Unit?.RowVersion);
+            var saved = Unit is null ? await Units.CreateAsync(request) : await Units.UpdateAsync(Unit.UnitOfMeasureId, request);
+            Dialog.Close(DialogResult.Ok(saved));
+        }
+        catch (Exception ex)
+        {
+            _errors.Set(ex);
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

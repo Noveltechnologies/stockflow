@@ -1,0 +1,48 @@
+@using StockFlow.Application.Exports
+@inject ICurrentUser CurrentUser
+@inject IJSRuntime JS
+@inject Toaster Toaster
+@* Export button for lists (UI spec DataGrid: CSV and Excel where Reports.Export allows). Hidden without Reports.Export. *@
+@if (CurrentUser.HasPermission(Permissions.ReportsExport))
+{
+    <MudMenu Dense="true" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Disabled="_busy">
+        <ActivatorContent>
+            <MudButton Variant="Variant.Outlined" Color="Color.Default" Disabled="_busy" aria-label="Export">
+                @if (_busy)
+                {
+                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                }
+                Export
+            </MudButton>
+        </ActivatorContent>
+        <ChildContent>
+            <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Csv)">CSV</MudMenuItem>
+            <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Xlsx)">Excel</MudMenuItem>
+        </ChildContent>
+    </MudMenu>
+}
+
+@code {
+    /// <summary>Builds the file for the current filters, e.g. <c>f => Service.ExportAsync(filter, search, f)</c>.</summary>
+    [Parameter, EditorRequired] public Func<ExportFormat, Task<ExportFile>> Export { get; set; } = default!;
+
+    private bool _busy;
+
+    private async Task ExportAsync(ExportFormat format)
+    {
+        _busy = true;
+        try
+        {
+            var file = await Export(format);
+            await FileDownload.SaveAsync(JS, file);
+        }
+        catch (Exception ex)
+        {
+            Toaster.Error(ex);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

@@ -1,0 +1,121 @@
+@using StockFlow.Application.Transfers.Contracts
+@inject IStockTransferService Transfers
+@inject ILogger<TransferDispatchDialog> Logger
+@*
+  S-28 dialog 2 "Dispatch": quantity per line prefilled with the lesser of requested and available; undispatched
+  quantities are dropped. One Idempotency-Key per dialog, kept on retry; buttons disabled while posting.
+*@
+<MudDialog>
+    <TitleContent>
+        <div class="sf-caption sf-text-secondary">@Transfer.TransferNumber</div>
+        <MudText Typo="Typo.h6">Dispatch from @Transfer.Source.Name</MudText>
+    </TitleContent>
+    <DialogContent>
+        @foreach (var line in _lines)
+        {
+            <div class="mb-3" @key="line.Line.StockTransferItemId">
+                <div class="d-flex">
+                    <strong>@line.Line.Sku · @line.Line.ProductName</strong>
+                    <MudSpacer />
+                    <span class="sf-text-secondary">Requested @Fmt.Qty(line.Line.QuantityRequested) · Available @(line.Line.AvailableAtSource is { } a ? Fmt.Qty(a) : "—")</span>
+                </div>
+                <div class="d-flex align-center gap-3">
+                    <span>Dispatch</span>
+                    <MudSpacer />
+                    <div style="width:180px">
+                        <QuantityInput Value="line.Quantity" ValueChanged="@(v => line.Quantity = v)" AllowZero="true" AllowDecimal="line.Line.AllowsDecimal"
+                                       Unit="@line.Line.UnitCode" Disabled="_sending" />
+                    </div>
+                </div>
+                @if (LineError(line) is { } err)
+                {
+                    <div class="sf-field-error">@err</div>
+                }
+                else if (line.Quantity > line.Line.AvailableAtSource)
+                {
+                    <div class="sf-field-error">Only @Fmt.Qty(line.Line.AvailableAtSource) available at @Transfer.Source.Name.</div>
+                }
+                else if (line.Quantity is { } q && q < line.Line.QuantityRequested)
+                {
+                    <div class="sf-caption" style="color:var(--sf-warning)">@Fmt.Qty(line.Line.QuantityRequested - q) @line.Line.UnitCode not dispatched (dropped)</div>
+                }
+            </div>
+        }
+        <MudAlert Severity="Severity.Info" Dense="true" Variant="Variant.Text" Class="mt-2">
+            This removes the quantities above from @Transfer.Source.Name. Quantities not dispatched are dropped from the transfer; they are not sent later.
+        </MudAlert>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3"><span class="sf-preline">@ErrorMessages.For(_error)</span></MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())" Disabled="_sending">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmAsync" Disabled="@(_sending || !IsValid)">
+            @if (_sending)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            Dispatch and post
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter, EditorRequired] public TransferDto Transfer { get; set; } = default!;
+
+    private sealed class LineInput(TransferLineDto line)
+    {
+        public TransferLineDto Line { get; } = line;
+        public decimal? Quantity { get; set; }
+    }
+
+    private readonly Guid _idempotencyKey = Guid.NewGuid();
+    private List<LineInput> _lines = [];
+    private bool _sending;
+    private Exception? _error;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+
+    private bool IsValid => _lines.All(l => l.Quantity is not null && FormatError(l) is null) && _lines.Any(l => l.Quantity > 0);
+
+    protected override void OnInitialized() =>
+        _lines = Transfer.Lines.Select(l => new LineInput(l)
+        {
+            Quantity = Math.Max(0, Math.Min(l.QuantityRequested, l.AvailableAtSource ?? l.QuantityRequested)),
+        }).ToList();
+
+    /// <summary>Format and range only (UI-R5): 0 ≤ quantity ≤ requested, decimals per unit.</summary>
+    private static string? FormatError(LineInput l)
+    {
+        var format = QuantityInput.ValidateQuantity(l.Quantity, l.Line.AllowsDecimal, allowZero: true);
+        if (format is not null) return format;
+        return l.Quantity > l.Line.QuantityRequested ? $"At most the requested {Fmt.Qty(l.Line.QuantityRequested)}." : null;
+    }
+
+    private string? LineError(LineInput l) =>
+        _fieldErrors.TryGetValue($"lines[{l.Line.StockTransferItemId}].quantityDispatched", out var e) ? string.Join(" ", e) : FormatError(l);
+
+    private async Task ConfirmAsync()
+    {
+        _sending = true;
+        _error = null;
+        try
+        {
+            var request = new TransferDispatchRequest(
+                _lines.Select(l => new TransferDispatchLine(l.Line.StockTransferItemId, l.Quantity ?? 0)).ToList(), Transfer.RowVersion);
+            var result = await Transfers.DispatchAsync(Transfer.StockTransferId, request, _idempotencyKey);
+            Dialog.Close(DialogResult.Ok(result));
+        }
+        catch (Exception ex)
+        {
+            if (!ErrorMessages.IsExpected(ex)) Logger.LogError(ex, "Dispatch failed");
+            _error = ex;
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+}

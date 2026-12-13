@@ -1,0 +1,131 @@
+@using StockFlow.Application.Transfers.Contracts
+@inject IStockTransferService Transfers
+@inject ILogger<TransferReceiveDialog> Logger
+@*
+  S-28 dialog 3 "Receive" (screen design "Receive at North Depot"): received per line prefilled with dispatched; a
+  shortfall needs a reason and moves the transfer to Variance Review. One Idempotency-Key per dialog.
+*@
+<MudDialog>
+    <TitleContent>
+        <div class="sf-caption sf-text-secondary">@Transfer.TransferNumber</div>
+        <MudText Typo="Typo.h6">Receive at @Transfer.Destination.Name</MudText>
+    </TitleContent>
+    <DialogContent>
+        @foreach (var line in _lines)
+        {
+            <div class="mb-3" @key="line.Line.StockTransferItemId">
+                <div class="d-flex">
+                    <strong>@line.Line.Sku · @line.Line.ProductName</strong>
+                    <MudSpacer />
+                    <span class="sf-text-secondary">Dispatched @Fmt.Qty(line.Line.QuantityDispatched)</span>
+                </div>
+                <div class="d-flex align-center gap-3">
+                    <span>Received</span>
+                    <MudSpacer />
+                    <div style="width:180px">
+                        <QuantityInput Value="line.Quantity" ValueChanged="@(v => line.Quantity = v)" AllowZero="true" AllowDecimal="line.Line.AllowsDecimal"
+                                       Unit="@line.Line.UnitCode" Disabled="_sending" />
+                    </div>
+                </div>
+                @if (Error(line, "quantityReceived") is { } err)
+                {
+                    <div class="sf-field-error">@err</div>
+                }
+                @if (Short(line) is { } shortQty and > 0)
+                {
+                    <div class="sf-caption mt-1" style="color:var(--sf-warning);font-weight:600">@Fmt.Qty(shortQty) short</div>
+                    <MudTextField T="string" @bind-Value="line.Reason" Label="Reason for shortfall (required)" Variant="Variant.Outlined"
+                                  Margin="Margin.Dense" MaxLength="500" Immediate="true" Disabled="_sending"
+                                  Error="@(Error(line, "varianceReason") is not null)" ErrorText="@Error(line, "varianceReason")" />
+                }
+            </div>
+        }
+        <MudAlert Severity="@(TotalShort > 0 ? Severity.Warning : Severity.Info)" Dense="true" Variant="Variant.Text" Class="mt-2">
+            This adds the received quantities to @Transfer.Destination.Name.
+            @if (TotalShort > 0)
+            {
+                <span> Because @ShortText are short, the transfer moves to <strong>Variance Review</strong> for an Inventory Manager to acknowledge.</span>
+            }
+        </MudAlert>
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3"><span class="sf-preline">@ErrorMessages.For(_error)</span></MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => Dialog.Cancel())" Disabled="_sending">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" OnClick="ConfirmAsync" Disabled="@(_sending || !IsValid)">
+            @if (_sending)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            Receive and post
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+    [Parameter, EditorRequired] public TransferDto Transfer { get; set; } = default!;
+
+    private sealed class LineInput(TransferLineDto line)
+    {
+        public TransferLineDto Line { get; } = line;
+        public decimal? Quantity { get; set; }
+        public string? Reason { get; set; }
+    }
+
+    private readonly Guid _idempotencyKey = Guid.NewGuid();
+    private List<LineInput> _lines = [];
+    private bool _sending;
+    private Exception? _error;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+
+    private decimal TotalShort => _lines.Sum(l => Math.Max(0, Short(l) ?? 0));
+
+    private string ShortText => string.Join(", ", _lines.Where(l => Short(l) > 0).Select(l => $"{Fmt.Qty(Short(l))} {l.Line.UnitCode} of {l.Line.Sku}"));
+
+    /// <summary>Required fields and ranges only (UI-R5): 0 ≤ received ≤ dispatched; a short line needs a reason.</summary>
+    private bool IsValid => _lines.All(l => l.Quantity is not null && FormatError(l) is null && (Short(l) is not > 0 || !string.IsNullOrWhiteSpace(l.Reason)));
+
+    protected override void OnInitialized() =>
+        _lines = Transfer.Lines.Where(l => l.QuantityDispatched > 0)
+            .Select(l => new LineInput(l) { Quantity = l.QuantityDispatched }).ToList();
+
+    private static decimal? Short(LineInput l) => l.Quantity is { } q ? l.Line.QuantityDispatched - q : null;
+
+    private static string? FormatError(LineInput l)
+    {
+        var format = QuantityInput.ValidateQuantity(l.Quantity, l.Line.AllowsDecimal, allowZero: true);
+        if (format is not null) return format;
+        return l.Quantity > l.Line.QuantityDispatched ? $"At most the dispatched {Fmt.Qty(l.Line.QuantityDispatched)}." : null;
+    }
+
+    private string? Error(LineInput l, string field) =>
+        _fieldErrors.TryGetValue($"lines[{l.Line.StockTransferItemId}].{field}", out var e) ? string.Join(" ", e)
+        : field == "quantityReceived" ? FormatError(l) : null;
+
+    private async Task ConfirmAsync()
+    {
+        _sending = true;
+        _error = null;
+        try
+        {
+            var request = new TransferReceiveRequest(
+                _lines.Select(l => new TransferReceiveLine(l.Line.StockTransferItemId, l.Quantity ?? 0,
+                    Short(l) > 0 ? l.Reason?.Trim() : null)).ToList(), Transfer.RowVersion);
+            var result = await Transfers.ReceiveAsync(Transfer.StockTransferId, request, _idempotencyKey);
+            Dialog.Close(DialogResult.Ok(result));
+        }
+        catch (Exception ex)
+        {
+            if (!ErrorMessages.IsExpected(ex)) Logger.LogError(ex, "Receive failed");
+            _error = ex;
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+}

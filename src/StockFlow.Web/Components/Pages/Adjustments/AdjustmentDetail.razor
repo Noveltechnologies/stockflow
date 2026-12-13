@@ -1,0 +1,298 @@
+@page "/adjustments/{Id:int}"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Adjustments.Contracts
+@using StockFlow.Domain.Enums
+@using StockFlow.Domain.Workflows
+@inject IStockAdjustmentService Adjustments
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+@inject IBusinessClock Clock
+@* S-25 Adjustment detail: header, lines with on hand at submit vs now, actions from allowedActions (UI-R3), history. *@
+
+<PageTitle>@(_doc?.AdjustmentNumber ?? "Adjustment") · StockFlow</PageTitle>
+
+@if (_error is not null && _doc is null)
+{
+    <PageHeader Title="Adjustment" Breadcrumbs="Crumbs" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_doc is null)
+{
+    <PageHeader Title="Adjustment" Breadcrumbs="Crumbs" />
+    <div class="sf-skeleton" aria-busy="true"><MudSkeleton Height="80px" /><MudSkeleton Height="40px" /><MudSkeleton Height="40px" /></div>
+}
+else
+{
+    var d = _doc;
+    <PageHeader Title="@d.AdjustmentNumber" Breadcrumbs="Crumbs" Status="d.Status">
+        <Actions>
+            <ActionBar Allowed="d.AllowedActions" Definitions="Definitions" Primary="@PrimaryAction" OnAction="OnActionAsync" Disabled="_busy" />
+        </Actions>
+        <KeyFacts>
+            <KeyFact Label="Warehouse" Value="@d.Warehouse.Name" />
+            <KeyFact Label="Reason" Value="@AdjustmentLabels.Reason(d.Reason)" />
+            <KeyFact Label="Created" Value="@($"{Fmt.Date(d.CreatedAt, Clock)} · {d.CreatedByName}")" />
+            @if (d.SubmittedAt is not null)
+            {
+                <KeyFact Label="Submitted" Value="@($"{Fmt.Date(d.SubmittedAt, Clock)} · {d.SubmittedByName}")" />
+            }
+            @if (d.ApprovedAt is not null)
+            {
+                <KeyFact Label="Approved" Value="@($"{Fmt.Date(d.ApprovedAt, Clock)} · {d.ApprovedByName}")" />
+            }
+            else if (d.PostedAt is not null)
+            {
+                <KeyFact Label="Posted" Value="@($"{Fmt.Date(d.PostedAt, Clock)} · without approval")" />
+            }
+            <KeyFact Label="Net change in value" Value="@AdjustmentLabels.SignedMoney(d.NetValue)" />
+        </KeyFacts>
+    </PageHeader>
+
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+
+    @if (d.RejectedReason is not null)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>Rejected</strong> by @(d.RejectedByName ?? "an approver")@(d.RejectedAt is { } at ? $" on {Fmt.Date(at, Clock)}" : ""): @d.RejectedReason
+        </MudAlert>
+    }
+    @if (d.OnHandHasMoved)
+    {
+        <MudAlert Severity="Severity.Warning" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            <strong>On hand has moved since this adjustment was submitted.</strong>
+            Lines marked below show a different on hand now. Counted lines post the difference between the count and on hand at the moment of posting.
+        </MudAlert>
+    }
+    @if (d.RequiresApproval && d.ApprovalReason is not null && d.Status == AdjustmentStatus.Submitted)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Text" Class="mb-4 sf-card" Dense="true">@d.ApprovalReason</MudAlert>
+    }
+    @if (d.ReversedAt is not null)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            Reversed by @d.ReversedByName on @Fmt.Date(d.ReversedAt, Clock): @d.ReverseReason
+        </MudAlert>
+    }
+    @if (d.CancelledAt is not null)
+    {
+        <MudAlert Severity="Severity.Info" Variant="Variant.Outlined" Class="mb-4" Dense="true">
+            Cancelled by @d.CancelledByName on @Fmt.Date(d.CancelledAt, Clock).
+        </MudAlert>
+    }
+    @if (!string.IsNullOrWhiteSpace(d.Notes))
+    {
+        <MudPaper Class="sf-card pa-4 mb-4" Elevation="0">
+            <div class="sf-caption sf-text-secondary">Notes</div>
+            <div class="sf-preline">@d.Notes</div>
+        </MudPaper>
+    }
+
+    <MudPaper Class="sf-card" Elevation="0">
+        <MudTabs ActivePanelIndex="TabIndex" ActivePanelIndexChanged="OnTabChanged" Elevation="0" TabPanelsClass="pa-0">
+            <MudTabPanel Text="Lines">
+                <table class="sf-lines-table">
+                    <thead>
+                        <tr>
+                            <th class="sf-col-product">Product</th>
+                            <th>Unit</th>
+                            <th>Entry</th>
+                            <th class="sf-num">On hand at submit</th>
+                            <th class="sf-num">On hand now</th>
+                            <th class="sf-num">Counted</th>
+                            <th class="sf-num">Change</th>
+                            <th class="sf-num">Unit cost</th>
+                            <th class="sf-num">Value</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var l in d.Lines)
+                        {
+                            <tr @key="l.StockAdjustmentItemId">
+                                <td class="sf-col-product"><strong>@l.Sku</strong> · @l.ProductName</td>
+                                <td>@l.UnitCode</td>
+                                <td>@(l.Mode == AdjustmentLineMode.Counted ? "Counted" : "Change")</td>
+                                <td class="sf-num">@(l.OnHandAtSubmit is { } s ? Fmt.Qty(s) : "—")</td>
+                                <td class="sf-num">
+                                    @if (l.OnHandMoved)
+                                    {
+                                        <MudTooltip Text="@($"On hand has moved since submit (was {Fmt.Qty(l.OnHandAtSubmit)})")">
+                                            <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" Color="Color.Warning" Class="mr-1" />
+                                            <strong>@Fmt.Qty(l.CurrentOnHand)</strong> <span class="sf-caption">(moved)</span>
+                                        </MudTooltip>
+                                    }
+                                    else
+                                    {
+                                        @Fmt.Qty(l.CurrentOnHand)
+                                    }
+                                </td>
+                                <td class="sf-num">@(l.CountedQuantity is { } c ? Fmt.Qty(c) : "—")</td>
+                                <td class="sf-num"><strong>@AdjustmentLabels.SignedQty(l.ResultingChange)</strong></td>
+                                <td class="sf-num">@Fmt.Price(l.UnitCost ?? l.AverageCost)</td>
+                                <td class="sf-num">@AdjustmentLabels.SignedMoney(l.Value)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <div class="d-flex pa-4">
+                    <div class="sf-totals">
+                        <div class="sf-totals-row"><span class="sf-text-secondary">Decrease value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(d.DecreaseValue)</span></div>
+                        <div class="sf-totals-row"><span class="sf-text-secondary">Increase value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(d.IncreaseValue)</span></div>
+                        <div class="sf-totals-row sf-totals-grand"><span>Net change in value</span><span class="sf-num">@AdjustmentLabels.SignedMoney(d.NetValue)</span></div>
+                    </div>
+                </div>
+            </MudTabPanel>
+            <MudTabPanel Text="History">
+                <div class="pa-4">
+                    <HistoryTimeline @ref="_history" EntityType="StockAdjustment" EntityId="@d.StockAdjustmentId.ToString()" />
+                </div>
+            </MudTabPanel>
+        </MudTabs>
+    </MudPaper>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private static readonly IReadOnlyList<ActionDefinition> Definitions =
+    [
+        new(DocumentActions.Submit, "Submit"),
+        new(DocumentActions.Approve, "Approve"),
+        new(DocumentActions.Edit, "Edit"),
+        new(DocumentActions.Reject, "Reject", Destructive: true),
+        new(DocumentActions.Reverse, "Reverse", Destructive: true),
+        new(DocumentActions.Cancel, "Cancel adjustment", Destructive: true),
+        new(DocumentActions.Delete, "Delete", Destructive: true),
+    ];
+
+    private AdjustmentDto? _doc;
+    private Exception? _error;
+    private bool _busy;
+    private int? _loadedId;
+    private HistoryTimeline? _history;
+
+    private int TabIndex => Tab == "history" ? 1 : 0;
+    private string? PrimaryAction => _doc?.AllowedActions.Contains(DocumentActions.Approve) == true ? DocumentActions.Approve : null;
+
+    private List<BreadcrumbItem> Crumbs =>
+    [
+        new("Inventory", null, disabled: true), new("Adjustments", "/adjustments"),
+        new(_doc?.AdjustmentNumber ?? "…", null, disabled: true),
+    ];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        _doc = null;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _doc = await Adjustments.GetAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private async Task ReloadAsync()
+    {
+        await LoadAsync();
+        if (_history is not null) await _history.LoadAsync();
+    }
+
+    private void OnTabChanged(int index) => UrlState.Set(Navigation, "tab", index == 1 ? "history" : null);
+
+    private string Effect(AdjustmentDto d) =>
+        string.Join(", ", d.Lines.Select(l => $"{AdjustmentLabels.SignedQty(l.ResultingChange)} {l.UnitCode} of {l.Sku}"));
+
+    private async Task OnActionAsync(string action)
+    {
+        if (_doc is not { } d) return;
+        _busy = true;
+        try
+        {
+            switch (action)
+            {
+                case DocumentActions.Edit:
+                    Navigation.NavigateTo($"/adjustments/{d.StockAdjustmentId}/edit");
+                    return;
+
+                case DocumentActions.Submit:
+                    await RunAsync(new ConfirmOptions($"Submit {d.AdjustmentNumber}",
+                            d.RequiresApproval
+                                ? $"{d.ApprovalReason}\n\nRequested change at {d.Warehouse.Name}: {Effect(d)}."
+                                : $"This changes stock at {d.Warehouse.Name} now: {Effect(d)}.",
+                            ConfirmText: d.RequiresApproval ? "Submit for approval" : "Submit and post",
+                            OnConfirm: async ctx => _doc = await Adjustments.SubmitAsync(d.StockAdjustmentId, d.RowVersion, ctx.IdempotencyKey)),
+                        () => _doc!.Status == AdjustmentStatus.Posted ? $"{d.AdjustmentNumber} posted" : $"{d.AdjustmentNumber} submitted for approval");
+                    break;
+
+                case DocumentActions.Approve:
+                    await RunAsync(new ConfirmOptions($"Approve {d.AdjustmentNumber}",
+                            $"This posts the adjustment and changes stock at {d.Warehouse.Name}: {Effect(d)}."
+                            + (d.OnHandHasMoved ? "\n\nOn hand has moved since submit. Counted lines post count − on hand at the moment of posting, so the change may differ from the figures above." : "")
+                            + "\nQuantities are checked again at posting.",
+                            ConfirmText: "Approve and post",
+                            OnConfirm: async ctx => _doc = await Adjustments.ApproveAsync(d.StockAdjustmentId, d.RowVersion, ctx.IdempotencyKey)),
+                        () => $"{d.AdjustmentNumber} approved");
+                    break;
+
+                case DocumentActions.Reject:
+                    await RunAsync(new ConfirmOptions($"Reject {d.AdjustmentNumber}",
+                            "The adjustment goes back to Draft for the creator to change. Stock does not change.",
+                            ConfirmText: "Reject", Destructive: true, RequireReason: true, ReasonLabel: "Reason for rejecting",
+                            OnConfirm: async ctx => _doc = await Adjustments.RejectAsync(d.StockAdjustmentId, ctx.Reason!, d.RowVersion)),
+                        () => $"{d.AdjustmentNumber} rejected");
+                    break;
+
+                case DocumentActions.Cancel:
+                    await RunAsync(new ConfirmOptions($"Cancel {d.AdjustmentNumber}",
+                            "The adjustment is cancelled and can no longer be submitted or approved. Stock does not change.",
+                            ConfirmText: "Cancel adjustment", Destructive: true, RequireReason: true, ReasonLabel: "Reason for cancelling",
+                            OnConfirm: async ctx => _doc = await Adjustments.CancelAsync(d.StockAdjustmentId, ctx.Reason, d.RowVersion)),
+                        () => $"{d.AdjustmentNumber} cancelled");
+                    break;
+
+                case DocumentActions.Reverse:
+                    var undo = string.Join(", ", d.Lines.Select(l => $"{AdjustmentLabels.SignedQty(-l.ResultingChange)} {l.UnitCode} of {l.Sku}"));
+                    await RunAsync(new ConfirmOptions($"Reverse {d.AdjustmentNumber}",
+                            $"This posts offsetting entries at {d.Warehouse.Name}: {undo}. The adjustment becomes Reversed and can't be reversed again.",
+                            ConfirmText: "Reverse", Destructive: true, RequireReason: true, ReasonLabel: "Reason for reversing",
+                            OnConfirm: async ctx => _doc = await Adjustments.ReverseAsync(d.StockAdjustmentId, ctx.Reason!, d.RowVersion, ctx.IdempotencyKey)),
+                        () => $"{d.AdjustmentNumber} reversed");
+                    break;
+
+                case DocumentActions.Delete:
+                    var deleted = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions($"Delete {d.AdjustmentNumber}",
+                        "This deletes the draft adjustment. It can't be undone.", ConfirmText: "Delete", Destructive: true,
+                        OnConfirm: _ => Adjustments.DeleteAsync(d.StockAdjustmentId, d.RowVersion)));
+                    if (deleted is not null)
+                    {
+                        Toaster.Success($"{d.AdjustmentNumber} deleted");
+                        Navigation.NavigateTo("/adjustments");
+                    }
+                    break;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunAsync(ConfirmOptions options, Func<string> success)
+    {
+        var confirmed = await ConfirmDialog.ShowAsync(Dialogs, options);
+        if (confirmed is null) return;
+        Toaster.Success(success());
+        await ReloadAsync();
+    }
+}

@@ -1,0 +1,152 @@
+@page "/transfers"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Transfers.Contracts
+@using StockFlow.Domain.Enums
+@inject IStockTransferService Transfers
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+@* S-26 Transfer list: work-queue tabs (?tab=awaiting-approval, to-dispatch, in-transit, variance-review), filters in the URL. *@
+
+<PageTitle>Transfers · StockFlow</PageTitle>
+
+<PageHeader Title="Transfers" Breadcrumbs="_crumbs">
+    <Actions>
+        @if (CurrentUser.HasPermission(Permissions.TransfersCreate))
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/transfers/new"
+                       StartIcon="@Icons.Material.Outlined.Add">New transfer</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<MudTabs ActivePanelIndex="ActiveIndex" ActivePanelIndexChanged="OnTabChanged" Elevation="0" Class="mb-2" TabPanelsClass="d-none">
+    @foreach (var tab in _tabs)
+    {
+        <MudTabPanel Text="@tab.Label" />
+    }
+</MudTabs>
+
+<FilterBar SearchPlaceholder="Search number, SKU or note" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <div style="min-width:190px">
+        <WarehouseSelect Label="From" Value="SourceId" ValueChanged="@(v => SetFilter("sourceId", v))" AllowAll="true" />
+    </div>
+    <div style="min-width:190px">
+        <WarehouseSelect Label="To" Value="DestinationId" ValueChanged="@(v => SetFilter("destinationId", v))" AllowAll="true" />
+    </div>
+    <MudSelect T="TransferStatus?" Value="StatusValue" ValueChanged="@(v => SetFilter("status", v?.ToString()))" Label="Status"
+               Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:170px">
+        @foreach (var s in Enum.GetValues<TransferStatus>())
+        {
+            <MudSelectItem T="TransferStatus?" Value="s">@EnumDisplay.Label(s)</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="TransferListItemDto" Load="LoadAsync" Search="@Search" HasFilters="HasFilters"
+            OnClearFilters="ClearFilters" OnRowClick="@(r => Navigation.NavigateTo($"/transfers/{r.StockTransferId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.TransferNumber" Title="Number" />
+        <PropertyColumn Property="x => x.CreatedAt" Title="Date">
+            <CellTemplate>@Fmt.Date(context.Item.CreatedAt, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.SourceWarehouseName" Title="From" />
+        <PropertyColumn Property="x => x.DestinationWarehouseName" Title="To" />
+        <PropertyColumn Property="x => x.LineCount" Title="Lines" CellClass="sf-num" HeaderClass="sf-num" />
+        <PropertyColumn Property="x => x.Status" Title="Status">
+            <CellTemplate><StatusBadge Status="context.Item.Status" /></CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.RequestedByName" Title="Requested by" />
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="@EmptyMessage" Icon="@Icons.Material.Outlined.CompareArrows">
+            <Action>
+                @if (CurrentUser.HasPermission(Permissions.TransfersCreate) && _filter.Tab == TransferListTab.All)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/transfers/new">New transfer</MudButton>
+                }
+            </Action>
+        </EmptyState>
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private static readonly IReadOnlyList<string> FilterKeys = ["sourceId", "destinationId", "status"];
+
+    private readonly List<BreadcrumbItem> _crumbs = [new("Inventory", null, disabled: true), new("Transfers", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+    [SupplyParameterFromQuery(Name = "sourceId")] public int? SourceId { get; set; }
+    [SupplyParameterFromQuery(Name = "destinationId")] public int? DestinationId { get; set; }
+    [SupplyParameterFromQuery(Name = "status")] public string? Status { get; set; }
+    [SupplyParameterFromQuery(Name = "search")] public string? Search { get; set; }
+    [SupplyParameterFromQuery(Name = "from")] public string? From { get; set; }
+    [SupplyParameterFromQuery(Name = "to")] public string? To { get; set; }
+
+    private sealed record TabDef(TransferListTab Tab, string Label);
+
+    private List<TabDef> _tabs = [];
+    private SfDataGrid<TransferListItemDto>? _grid;
+    private TransferFilter _filter = new();
+    private string? _loadedKey;
+
+    private TransferStatus? StatusValue => Enum.TryParse<TransferStatus>(Status, out var s) ? s : null;
+    private int ActiveIndex => Math.Max(0, _tabs.FindIndex(t => t.Tab == _filter.Tab));
+
+    private bool HasFilters => SourceId is not null || DestinationId is not null || StatusValue is not null
+                               || !string.IsNullOrWhiteSpace(Search) || _filter.From is not null || _filter.To is not null;
+
+    private string EmptyMessage => _filter.Tab switch
+    {
+        TransferListTab.AwaitingApproval => "No transfers are waiting for your approval.",
+        TransferListTab.ToDispatch => "No approved transfers are waiting to be dispatched from your warehouses.",
+        TransferListTab.InTransit => "Nothing is on its way to your warehouses.",
+        TransferListTab.VarianceReview => "No transfers have a variance to review.",
+        _ => "Transfers move stock between warehouses. None yet.",
+    };
+
+    protected override void OnInitialized()
+    {
+        _tabs = [new(TransferListTab.All, "All")];
+        if (CurrentUser.HasPermission(Permissions.TransfersApprove)) _tabs.Add(new(TransferListTab.AwaitingApproval, "To approve"));
+        if (CurrentUser.HasPermission(Permissions.TransfersDispatch)) _tabs.Add(new(TransferListTab.ToDispatch, "To dispatch"));
+        if (CurrentUser.HasPermission(Permissions.TransfersReceive)) _tabs.Add(new(TransferListTab.InTransit, "To receive"));
+        _tabs.Add(new(TransferListTab.VarianceReview, "Variance review"));
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var tab = TransferListTabs.FromSlug(Tab);
+        if (_tabs.All(t => t.Tab != tab)) tab = TransferListTab.All;
+        _filter = new TransferFilter
+        {
+            Tab = tab,
+            SourceWarehouseId = SourceId,
+            DestinationWarehouseId = DestinationId,
+            Status = StatusValue,
+            From = UrlState.GetDate(Navigation, "from"),
+            To = UrlState.GetDate(Navigation, "to"),
+        };
+        var key = $"{_filter}|{Search}";
+        if (_loadedKey is not null && key != _loadedKey && _grid is not null) await _grid.Reload();
+        _loadedKey = key;
+    }
+
+    private Task<PagedResult<TransferListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) =>
+        Transfers.ListAsync(_filter, request, ct);
+
+    private void OnTabChanged(int index)
+    {
+        var tab = _tabs[Math.Clamp(index, 0, _tabs.Count - 1)].Tab;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["tab"] = TransferListTabs.ToSlug(tab), ["page"] = null });
+    }
+
+    private void SetFilter(string key, object? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?>
+        {
+            ["sourceId"] = null, ["destinationId"] = null, ["status"] = null, ["search"] = null, ["from"] = null, ["to"] = null, ["page"] = null,
+        });
+}

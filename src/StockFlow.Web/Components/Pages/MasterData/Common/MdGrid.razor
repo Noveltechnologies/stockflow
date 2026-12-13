@@ -1,0 +1,163 @@
+@typeparam T
+@attribute [CascadingTypeParameter(nameof(T))]
+@inject NavigationManager Navigation
+@inject ILogger<MdGrid<T>> Logger
+@*
+  Master-data list grid: the shared grid behaviour (server paging 25/50/100, sorting, sticky header, row click,
+  skeleton after 300 ms, empty / "No records match these filters" states, page and page size in the URL) with the
+  pager of the Product list mockup: "Showing 1–25 of 412 products" · Rows · Previous / Next.
+*@
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="Reload" />
+}
+<MudDataGrid @ref="_grid" T="T" ServerData="LoadServerData" Hover="true" Dense="true" FixedHeader="true" Height="@Height"
+             RowClick="OnRowClickInternal" SortMode="SortMode.Single" @bind-RowsPerPage="_pageSize" @bind-CurrentPage="_currentPage" Elevation="0"
+             Class="@($"sf-grid md-grid {(OnRowClick.HasDelegate ? "sf-grid--clickable" : "")}")" RowClassFunc="RowClassFunc">
+    <Columns>
+        @Columns
+    </Columns>
+    <LoadingContent>
+        <div class="sf-skeleton" aria-busy="true">
+            @for (var i = 0; i < 5; i++)
+            {
+                <MudSkeleton Height="40px" />
+            }
+        </div>
+    </LoadingContent>
+    <NoRecordsContent>
+        @if (HasFilters)
+        {
+            <EmptyState Message="No records match these filters" Icon="@Icons.Material.Outlined.FilterAltOff">
+                <Action>
+                    @if (OnClearFilters.HasDelegate)
+                    {
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="OnClearFilters">Clear filters</MudButton>
+                    }
+                </Action>
+            </EmptyState>
+        }
+        else if (EmptyContent is not null)
+        {
+            @EmptyContent
+        }
+        else
+        {
+            <EmptyState Message="Nothing here yet." />
+        }
+    </NoRecordsContent>
+    <PagerContent>
+        @if (_total > 0)
+        {
+            <div class="md-pager">
+                <span class="sf-text-secondary">Showing @Fmt.Qty(First)–@Fmt.Qty(Last) of @Fmt.Qty(_total) @Noun</span>
+                <span class="md-pager-spacer"></span>
+                <span class="sf-text-secondary">Rows</span>
+                <MudSelect T="int" Value="_pageSize" ValueChanged="SetPageSizeAsync" Variant="Variant.Outlined" Margin="Margin.Dense"
+                           Dense="true" Class="md-pager-size" aria-label="Rows per page">
+                    @foreach (var size in PageSizes)
+                    {
+                        <MudSelectItem T="int" Value="size">@size</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudButton Variant="Variant.Outlined" Disabled="@(_currentPage == 0)" OnClick="PreviousAsync">Previous</MudButton>
+                <MudButton Variant="Variant.Outlined" Disabled="@(Last >= _total)" OnClick="NextAsync">Next</MudButton>
+            </div>
+        }
+    </PagerContent>
+</MudDataGrid>
+
+@code {
+    private static readonly int[] PageSizes = [25, 50, 100];
+
+    [Parameter, EditorRequired] public Func<PageRequest, CancellationToken, Task<PagedResult<T>>> Load { get; set; } = default!;
+    [Parameter, EditorRequired] public RenderFragment Columns { get; set; } = default!;
+    [Parameter] public EventCallback<T> OnRowClick { get; set; }
+    [Parameter] public string? Search { get; set; }
+    [Parameter] public bool HasFilters { get; set; }
+    [Parameter] public EventCallback OnClearFilters { get; set; }
+    [Parameter] public RenderFragment? EmptyContent { get; set; }
+    [Parameter] public string? Height { get; set; }
+    /// <summary>Plural noun in the pager text, e.g. "products".</summary>
+    [Parameter] public string Noun { get; set; } = "records";
+    [Parameter] public bool SyncToUrl { get; set; } = true;
+    /// <summary>Prefix for the URL keys when a page has more than one grid (e.g. "m" → "mpage", "mpageSize").</summary>
+    [Parameter] public string UrlPrefix { get; set; } = "";
+    [Parameter] public Func<T, int, string>? RowClassFunc { get; set; }
+
+    private MudDataGrid<T>? _grid;
+    private Exception? _error;
+    private int _pageSize = PageRequest.DefaultPageSize;
+    private int _currentPage;
+    private int _total;
+
+    private int First => _total == 0 ? 0 : _currentPage * _pageSize + 1;
+    private int Last => Math.Min(_total, (_currentPage + 1) * _pageSize);
+    private string PageKey => UrlPrefix + "page";
+    private string PageSizeKey => UrlPrefix + "pageSize";
+
+    protected override void OnInitialized()
+    {
+        if (!SyncToUrl) return;
+        var size = UrlState.GetInt(Navigation, PageSizeKey);
+        if (size is { } s && PageSizes.Contains(s)) _pageSize = s;
+        _currentPage = Math.Max(0, (UrlState.GetInt(Navigation, PageKey) ?? 1) - 1);
+    }
+
+    /// <summary>Reloads the current page (after a filter change or an action).</summary>
+    public Task Reload() => _grid?.ReloadServerData() ?? Task.CompletedTask;
+
+    /// <summary>Back to the first page and reload (after a filter change).</summary>
+    public async Task ResetAndReload()
+    {
+        if (_grid is null) return;
+        if (_currentPage != 0) _grid.NavigateTo(Page.First);
+        else await _grid.ReloadServerData();
+    }
+
+    private void PreviousAsync() => _grid?.NavigateTo(Page.Previous);
+
+    private void NextAsync() => _grid?.NavigateTo(Page.Next);
+
+    private Task SetPageSizeAsync(int size) => _grid?.SetRowsPerPageAsync(size) ?? Task.CompletedTask;
+
+    private async Task<GridData<T>> LoadServerData(GridState<T> state, CancellationToken cancellationToken)
+    {
+        _error = null;
+        var sortDef = state.SortDefinitions.FirstOrDefault();
+        var sort = sortDef is null ? null : (sortDef.Descending ? "-" : "") + sortDef.SortBy;
+        var request = new PageRequest(state.Page + 1, state.PageSize, sort, Search);
+        try
+        {
+            var result = await Load(request, cancellationToken);
+            _total = result.TotalCount;
+            if (result.Items.Count == 0 && result.TotalCount > 0 && state.Page > 0)
+            {
+                // The page no longer exists (filters changed): go back to the first page.
+                _ = InvokeAsync(() => _grid!.NavigateTo(Page.First));
+            }
+            if (SyncToUrl)
+                UrlState.Set(Navigation, new Dictionary<string, object?>
+                {
+                    [PageKey] = request.SafePage > 1 ? request.SafePage : null,
+                    [PageSizeKey] = request.SafePageSize != PageRequest.DefaultPageSize ? request.SafePageSize : null,
+                });
+            return new GridData<T> { Items = result.Items, TotalItems = result.TotalCount };
+        }
+        catch (OperationCanceledException)
+        {
+            return new GridData<T> { Items = [], TotalItems = 0 };
+        }
+        catch (Exception ex)
+        {
+            if (!ErrorMessages.IsExpected(ex)) Logger.LogError(ex, "Grid load failed");
+            _error = ex;
+            _total = 0;
+            StateHasChanged();
+            return new GridData<T> { Items = [], TotalItems = 0 };
+        }
+    }
+
+    private Task OnRowClickInternal(DataGridRowClickEventArgs<T> args) =>
+        OnRowClick.HasDelegate ? OnRowClick.InvokeAsync(args.Item) : Task.CompletedTask;
+}

@@ -97,7 +97,8 @@ app.MapPost("/sign-out", async (ISignInService signIn) =>
 {
     await signIn.SignOutAsync();
     return Results.LocalRedirect("~/sign-in");
-}).RequireAuthorization().WithMetadata(new Microsoft.AspNetCore.Antiforgery.RequireAntiforgeryTokenAttribute()).ExcludeFromDescription();
+}).RequireAuthorization().WithMetadata(new Microsoft.AspNetCore.Antiforgery.RequireAntiforgeryTokenAttribute(), new StockFlow.Application.Account.AllowWithoutMfaAttribute())
+    .ExcludeFromDescription();
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 

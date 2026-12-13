@@ -1,0 +1,224 @@
+@page "/admin/users/new"
+@page "/admin/users/{Id:guid}"
+@attribute [Authorize(Policy = Permissions.UsersManage)]
+@using StockFlow.Application.UserAdmin
+@inject IUserAdminService Users
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+@inject IBusinessClock Clock
+
+@* S-43 User form: create and edit (roles, warehouses for scoped roles, active), password-reset email, history. *@
+<PageTitle>@(IsNew ? "New user" : _user?.FullName ?? "User") · StockFlow</PageTitle>
+
+<PageHeader Title="@(IsNew ? "New user" : _user?.FullName ?? "User")" Breadcrumbs="_breadcrumbs" StatusText="@(IsNew || _user is null ? null : _user.IsActive ? "Active" : "Inactive")">
+    <Actions>
+        @if (!IsNew && _user is not null)
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="SendResetAsync" Disabled="_busy || !_user.IsActive">Send password-reset email</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+@if (_loadError is not null)
+{
+    <ErrorBanner Error="_loadError" OnRetry="LoadAsync" />
+}
+else if (_options is null || (!IsNew && _user is null))
+{
+    <MudSkeleton Height="320px" />
+}
+else
+{
+    <MudTabs Elevation="0" Rounded="false" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" @bind-ActivePanelIndex="_tab">
+        <MudTabPanel Text="Details">
+            <MudPaper Class="sf-card pa-6 sf-user-form" Elevation="0">
+                @if (_error is not null)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-4">@_error</MudAlert>
+                }
+                <MudTextField @bind-Value="_fullName" Label="Full name" Required="true" MaxLength="150" Variant="Variant.Outlined" Margin="Margin.Dense"
+                              Class="mb-4" Error="@Has("fullName")" ErrorText="@For("fullName")" />
+                <MudTextField @bind-Value="_email" Label="Email" Required="@IsNew" ReadOnly="@(!IsNew)" Disabled="@(!IsNew)" InputType="InputType.Email"
+                              Variant="Variant.Outlined" Margin="Margin.Dense" Class="mb-4" Error="@Has("email")" ErrorText="@For("email")"
+                              HelperText="@(IsNew ? "We'll email a link to set the password." : "Email can't be changed.")" />
+
+                <div class="sf-field-label">Roles</div>
+                <div class="sf-role-list mb-1">
+                    @foreach (var role in _options.Roles)
+                    {
+                        <MudCheckBox T="bool" Value="_roleIds.Contains(role.Id)" ValueChanged="v => ToggleRole(role.Id, v)" Dense="true" Color="Color.Primary">
+                            <span class="sf-role-name">@role.Name</span>
+                            @if (!string.IsNullOrEmpty(role.Description))
+                            {
+                                <span class="sf-text-secondary sf-caption"> · @role.Description</span>
+                            }
+                        </MudCheckBox>
+                    }
+                </div>
+                @if (Has("roleIds"))
+                {
+                    <div class="sf-field-error mb-3">@For("roleIds")</div>
+                }
+
+                <div class="mt-4 mb-4">
+                    @if (NeedsWarehouses)
+                    {
+                        <MudSelect T="int" Label="Warehouses" MultiSelection="true" SelectedValues="_warehouseIds" SelectedValuesChanged="v => _warehouseIds = v.ToHashSet()"
+                                   Variant="Variant.Outlined" Margin="Margin.Dense" Error="@Has("warehouseIds")" ErrorText="@For("warehouseIds")"
+                                   MultiSelectionTextFunc="WarehousesText">
+                            @foreach (var w in _options.Warehouses)
+                            {
+                                <MudSelectItem T="int" Value="w.WarehouseId">@w.Name (@w.Code)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    <div class="sf-caption sf-text-secondary mt-1">Admin, Inventory Manager and Viewer see all warehouses</div>
+                </div>
+
+                <MudSwitch T="bool" @bind-Value="_isActive" Color="Color.Primary" Label="@(_isActive ? "Active" : "Inactive")"
+                           Disabled="@(_user?.IsCurrentUser == true)" Class="mb-1" />
+                @if (_user?.IsCurrentUser == true)
+                {
+                    <div class="sf-caption sf-text-secondary mb-4">@IUserAdminService.CannotDeactivateSelfMessage</div>
+                }
+                @if (!IsNew && _user is not null)
+                {
+                    <div class="sf-caption sf-text-secondary mb-4">
+                        Last sign-in: @(_user.LastSignInAt is { } at ? Fmt.DateTime(at, Clock) : "never") ·
+                        Two-step verification: @(_user.TwoFactorEnabled ? "on" : "off")
+                    </div>
+                }
+
+                <div class="d-flex gap-2 mt-4">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">@(IsNew ? "Create user" : "Save")</MudButton>
+                    <MudButton Variant="Variant.Text" Href="/admin/users">Cancel</MudButton>
+                </div>
+            </MudPaper>
+        </MudTabPanel>
+        @if (!IsNew && _user is not null)
+        {
+            <MudTabPanel Text="History">
+                <MudPaper Class="sf-card pa-6" Elevation="0">
+                    <HistoryTimeline EntityType="ApplicationUser" EntityId="@_user.Id.ToString()" />
+                </MudPaper>
+            </MudTabPanel>
+        }
+    </MudTabs>
+}
+
+@code {
+    [Parameter] public Guid? Id { get; set; }
+
+    private bool IsNew => Id is null;
+    private UserFormOptionsDto? _options;
+    private UserDto? _user;
+    private Exception? _loadError;
+    private string? _error;
+    private IReadOnlyDictionary<string, string[]> _fieldErrors = new Dictionary<string, string[]>();
+    private bool _busy;
+    private int _tab;
+
+    private string _fullName = "", _email = "";
+    private HashSet<Guid> _roleIds = [];
+    private HashSet<int> _warehouseIds = [];
+    private bool _isActive = true;
+
+    private List<BreadcrumbItem> _breadcrumbs = [new("Users", "/admin/users")];
+
+    private bool NeedsWarehouses => _options is not null && _roleIds.Count > 0
+                                    && !_options.Roles.Where(r => _roleIds.Contains(r.Id)).Any(r => r.AllWarehouses);
+
+    protected override Task OnParametersSetAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _loadError = null;
+        try
+        {
+            _options ??= await Users.GetFormOptionsAsync();
+            if (Id is { } id)
+            {
+                _user = await Users.GetAsync(id);
+                _fullName = _user.FullName;
+                _email = _user.Email;
+                _roleIds = _user.RoleIds.ToHashSet();
+                _warehouseIds = _user.WarehouseIds.ToHashSet();
+                _isActive = _user.IsActive;
+            }
+        }
+        catch (Exception ex)
+        {
+            _loadError = ex;
+        }
+    }
+
+    private void ToggleRole(Guid id, bool on)
+    {
+        if (on) _roleIds.Add(id);
+        else _roleIds.Remove(id);
+    }
+
+    private string WarehousesText(IReadOnlyList<string> values) =>
+        string.Join(", ", values.Select(v => _options!.Warehouses.FirstOrDefault(w => w.WarehouseId.ToString() == v)?.Name ?? v));
+
+    private bool Has(string field) => _fieldErrors.ContainsKey(field);
+    private string? For(string field) => _fieldErrors.TryGetValue(field, out var e) ? string.Join(" ", e) : null;
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+        _fieldErrors = new Dictionary<string, string[]>();
+        if (!IsNew && _user is not null && _user.IsActive && !_isActive)
+        {
+            var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Deactivate user?",
+                $"{_user.FullName} will be signed out within 5 minutes and can't sign in until reactivated.", "Deactivate", Destructive: true));
+            if (confirmed is null) return;
+        }
+        _busy = true;
+        try
+        {
+            var request = new UserSaveRequest(_fullName, _email, _roleIds.ToList(), NeedsWarehouses ? _warehouseIds.ToList() : [], _isActive, _user?.RowVersion);
+            if (IsNew)
+            {
+                var created = await Users.CreateAsync(request);
+                Toaster.Success($"User {created.FullName} created. We emailed a link to set the password.");
+                Navigation.NavigateTo($"/admin/users/{created.Id}");
+            }
+            else
+            {
+                _user = await Users.UpdateAsync(Id!.Value, request);
+                Toaster.Success($"User {_user.FullName} saved");
+                await LoadAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _fieldErrors = ErrorMessages.FieldErrors(ex);
+            _error = _fieldErrors.Count == 0 || _fieldErrors.Keys.Any(k => k is not ("fullName" or "email" or "roleIds" or "warehouseIds"))
+                ? ErrorMessages.For(ex) : null;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task SendResetAsync()
+    {
+        _busy = true;
+        try
+        {
+            await Users.SendPasswordResetAsync(Id!.Value);
+            Toaster.Success($"Password-reset email sent to {_user!.Email}");
+        }
+        catch (Exception ex)
+        {
+            _error = ErrorMessages.For(ex);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

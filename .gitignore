@@ -484,3 +484,6 @@ $RECYCLE.BIN/
 # Local secrets
 .env
 
+
+# StockFlow runtime data (development email pickup folder, uploaded logos)
+**/App_Data/

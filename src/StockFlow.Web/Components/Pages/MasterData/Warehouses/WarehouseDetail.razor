@@ -1,0 +1,264 @@
+@page "/warehouses/{Id:int}"
+@attribute [Authorize(Policy = Permissions.MasterDataView)]
+@using StockFlow.Application.MasterData.Products
+@using StockFlow.Application.MasterData.Warehouses
+@implements IDisposable
+@inject IWarehouseService Warehouses
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IDialogService Dialogs
+@inject Toaster Toaster
+
+<PageTitle>@(_warehouse?.Code ?? "Warehouse") · StockFlow</PageTitle>
+<MdStyles />
+
+@if (_error is not null)
+{
+    <PageHeader Title="Warehouse" Breadcrumbs="_breadcrumbs" />
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_warehouse is null)
+{
+    <MudSkeleton Height="48px" /><MudSkeleton Height="120px" />
+}
+else
+{
+    <PageHeader Title="@($"{_warehouse.Code} · {_warehouse.Name}")" StatusText="@_warehouse.Status" Breadcrumbs="_breadcrumbs">
+        <Actions>
+            @if (_warehouse.AllowedActions.Contains(MasterDataActions.Edit))
+            {
+                <MudButton Variant="Variant.Outlined" Href="@($"/warehouses/{Id}/edit")">Edit</MudButton>
+            }
+            @if (_warehouse.AllowedActions.Contains(MasterDataActions.Deactivate))
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Error" OnClick="ToggleActiveAsync">Deactivate</MudButton>
+            }
+            @if (_warehouse.AllowedActions.Contains(MasterDataActions.Activate))
+            {
+                <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="ToggleActiveAsync">Activate</MudButton>
+            }
+        </Actions>
+        <KeyFacts>
+            <KeyFact Label="City" Value="@_warehouse.City" />
+            <KeyFact Label="Country" Value="@_warehouse.Country" />
+            <KeyFact Label="Contact" Value="@(_warehouse.ContactPerson ?? "—")" />
+            @if (_warehouse.StockValue is not null)
+            {
+                <KeyFact Label="Stock value" Value="@Fmt.Money(_warehouse.StockValue)" />
+            }
+        </KeyFacts>
+    </PageHeader>
+
+    <MudPaper Class="sf-card md-details" Elevation="0">
+        <div>
+            <div class="md-detail-label">Address</div>
+            <div class="md-detail-value">@AddressModel.Format(_warehouse.AddressLine1, _warehouse.AddressLine2, JoinCity(_warehouse.PostalCode, _warehouse.City), _warehouse.Region, _warehouse.Country)</div>
+        </div>
+        <div>
+            <div class="md-detail-label">Phone</div>
+            <div class="md-detail-value">@(_warehouse.Phone ?? "—")</div>
+        </div>
+        <div>
+            <div class="md-detail-label">Email</div>
+            <div class="md-detail-value">@(_warehouse.Email ?? "—")</div>
+        </div>
+    </MudPaper>
+
+    <MudTabs Elevation="0" ActivePanelIndex="_tabIndex" ActivePanelIndexChanged="OnTabChanged" Class="md-tabs" ApplyEffectsToContainer="true">
+        @foreach (var tab in _tabs)
+        {
+            <MudTabPanel Text="@tab.Title" ID="@tab.Key">
+                @switch (tab.Key)
+                {
+                    case "stock":
+                        <div class="md-filters">
+                            <MudTextField T="string" Value="_stockSearch" ValueChanged="OnStockSearchChanged" Placeholder="Search SKU, name or barcode"
+                                          Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="300" Immediate="true" Clearable="true"
+                                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" IconSize="Size.Small" Class="md-filter-search" />
+                            <MudCheckBox T="bool" Value="_hideZero" ValueChanged="OnHideZeroChanged" Label="Hide zero stock" Dense="true" Color="Color.Primary" />
+                        </div>
+                        <MdGrid @ref="_stockGrid" T="WarehouseStockRowDto" Load="LoadStockAsync" Search="@_stockSearch" Noun="products" UrlPrefix="s"
+                                OnRowClick="@(r => Navigation.NavigateTo($"/products/{r.ProductId}"))">
+                            <Columns>
+                                <PropertyColumn Property="x => x.Sku" Title="SKU" />
+                                <PropertyColumn Property="x => x.ProductName" Title="Product" />
+                                <PropertyColumn Property="x => x.CategoryPath" Title="Category" />
+                                <PropertyColumn Property="x => x.UnitCode" Title="Unit" />
+                                <PropertyColumn Property="x => x.OnHand" Title="On hand" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Qty(context.Item.OnHand)</CellTemplate></PropertyColumn>
+                                <PropertyColumn Property="x => x.Reserved" Title="Reserved" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Qty(context.Item.Reserved)</CellTemplate></PropertyColumn>
+                                <PropertyColumn Property="x => x.Available" Title="Available" CellClass="sf-num" HeaderClass="sf-num">
+                                    <CellTemplate>
+                                        @if (context.Item.IsLow)
+                                        {
+                                            <span class="md-low" title="Short @Fmt.Qty(context.Item.Minimum - context.Item.Available)">@Fmt.Qty(context.Item.Available) · Low</span>
+                                        }
+                                        else
+                                        {
+                                            @Fmt.Qty(context.Item.Available)
+                                        }
+                                    </CellTemplate>
+                                </PropertyColumn>
+                                <PropertyColumn Property="x => x.InTransitIncoming" Title="Incoming" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Qty(context.Item.InTransitIncoming)</CellTemplate></PropertyColumn>
+                                <PropertyColumn Property="x => x.Minimum" Title="Minimum" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Qty(context.Item.Minimum)</CellTemplate></PropertyColumn>
+                                <PropertyColumn Property="x => x.AverageCost" Title="Avg cost" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Price(context.Item.AverageCost)</CellTemplate></PropertyColumn>
+                                <PropertyColumn Property="x => x.Value" Title="Value" CellClass="sf-num" HeaderClass="sf-num"><CellTemplate>@Fmt.Money(context.Item.Value)</CellTemplate></PropertyColumn>
+                            </Columns>
+                            <EmptyContent>
+                                <EmptyState Message="No stock in this warehouse yet." Icon="@Icons.Material.Outlined.Layers" />
+                            </EmptyContent>
+                        </MdGrid>
+                        break;
+                    case "users":
+                        @if (_usersError is not null)
+                        {
+                            <ErrorBanner Error="_usersError" OnRetry="LoadUsersAsync" />
+                        }
+                        else if (_users is null)
+                        {
+                            <MudSkeleton Height="40px" /><MudSkeleton Height="40px" />
+                        }
+                        else
+                        {
+                            <table class="md-table" aria-label="Users with access">
+                                <thead><tr><th>Name</th><th>Email</th><th>Roles</th><th>Access</th><th>Status</th></tr></thead>
+                                <tbody>
+                                    @foreach (var u in _users)
+                                    {
+                                        <tr>
+                                            <td>@u.FullName</td>
+                                            <td>@u.Email</td>
+                                            <td>@string.Join(", ", u.Roles)</td>
+                                            <td>@u.Access</td>
+                                            <td><StatusBadge Text="@(u.IsActive ? "Active" : "Inactive")" /></td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                            <div class="sf-caption sf-text-secondary mt-2">System Administrators, Inventory Managers and Viewers see all warehouses; other roles need an assignment.</div>
+                        }
+                        break;
+                    case "history":
+                        <HistoryTimeline @ref="_history" EntityType="Warehouse" EntityId="@Id.ToString()" />
+                        break;
+                }
+            </MudTabPanel>
+        }
+    </MudTabs>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private sealed record Tab(string Key, string Title);
+
+    private WarehouseDto? _warehouse;
+    private Exception? _error;
+    private List<Tab> _tabs = [];
+    private int _tabIndex;
+    private MdGrid<WarehouseStockRowDto>? _stockGrid;
+    private string? _stockSearch;
+    private bool _hideZero = true;
+    private IReadOnlyList<WarehouseUserDto>? _users;
+    private Exception? _usersError;
+    private HistoryTimeline? _history;
+    private List<BreadcrumbItem> _breadcrumbs = [new("Warehouses", "/warehouses")];
+    private int _loadedId;
+
+    protected override void OnInitialized() => Navigation.LocationChanged += OnLocationChanged;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedId == Id) return;
+        _loadedId = Id;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _warehouse = await Warehouses.GetAsync(Id);
+            _breadcrumbs = [new("Warehouses", "/warehouses"), new(_warehouse.Code, null, disabled: true)];
+            _tabs = [];
+            if (_warehouse.InScope && CurrentUser.HasPermission(Permissions.InventoryView)) _tabs.Add(new("stock", "Stock"));
+            if (CurrentUser.HasPermission(Permissions.WarehousesManage) || CurrentUser.HasPermission(Permissions.UsersManage)) _tabs.Add(new("users", "Users with access"));
+            _tabs.Add(new("history", "History"));
+            ReadTab();
+            await LoadTabAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private void ReadTab()
+    {
+        var key = UrlState.Get(Navigation, "tab");
+        var index = _tabs.FindIndex(t => t.Key == key);
+        _tabIndex = index < 0 ? 0 : index;
+        _stockSearch = UrlState.Get(Navigation, "ssearch");
+        _hideZero = UrlState.Get(Navigation, "zero") != "show";
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var before = (_tabIndex, _stockSearch, _hideZero);
+        ReadTab();
+        if (before == (_tabIndex, _stockSearch, _hideZero)) return;
+        _ = InvokeAsync(async () =>
+        {
+            StateHasChanged();
+            if (before._tabIndex != _tabIndex) await LoadTabAsync();
+            else if (_stockGrid is not null) await _stockGrid.ResetAndReload();
+            StateHasChanged();
+        });
+    }
+
+    private async Task OnTabChanged(int index)
+    {
+        _tabIndex = index;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["tab"] = index == 0 ? null : _tabs[index].Key });
+        await LoadTabAsync();
+    }
+
+    private Task LoadTabAsync() => _tabs.ElementAtOrDefault(_tabIndex)?.Key switch
+    {
+        "users" when _users is null => LoadUsersAsync(),
+        _ => Task.CompletedTask,
+    };
+
+    private Task<PagedResult<WarehouseStockRowDto>> LoadStockAsync(PageRequest request, CancellationToken ct) =>
+        Warehouses.GetStockAsync(Id, _hideZero, request, ct);
+
+    private void OnStockSearchChanged(string? value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["ssearch"] = value, ["spage"] = null });
+
+    private void OnHideZeroChanged(bool value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["zero"] = value ? null : "show", ["spage"] = null });
+
+    private async Task LoadUsersAsync()
+    {
+        _usersError = null;
+        try { _users = await Warehouses.GetUsersWithAccessAsync(Id); }
+        catch (Exception ex) { _usersError = ex; }
+    }
+
+    private static string? JoinCity(string? postal, string? city) => string.Join(" ", new[] { postal, city }.Where(x => !string.IsNullOrWhiteSpace(x)));
+
+    private async Task ToggleActiveAsync()
+    {
+        if (_warehouse is null) return;
+        var w = _warehouse;
+        var changed = await ActivationFlow.ToggleAsync(Dialogs, w.IsActive, $"Warehouse {w.Code}",
+            () => Warehouses.CheckDeactivationAsync(Id),
+            async () => _warehouse = await Warehouses.DeactivateAsync(Id, w.RowVersion),
+            async () => _warehouse = await Warehouses.ActivateAsync(Id, w.RowVersion));
+        if (!changed) return;
+        Toaster.Success($"Warehouse {w.Code} {(w.IsActive ? "deactivated" : "activated")}");
+        if (_history is not null) await _history.LoadAsync();
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

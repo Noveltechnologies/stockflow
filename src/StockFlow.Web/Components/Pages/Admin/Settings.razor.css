@@ -1,0 +1,4 @@
+.sf-settings { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; max-width: 1100px; }
+.sf-field-label { font-size: 13px; font-weight: 500; color: var(--sf-text-secondary); margin-bottom: 6px; }
+.sf-logo-preview { width: 120px; height: 64px; border: 1px dashed var(--sf-border); border-radius: 6px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #FAFBFC; }
+.sf-logo-preview img { max-width: 100%; max-height: 100%; }

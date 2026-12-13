@@ -1,0 +1,9 @@
+.sf-audit-facts { display: flex; flex-wrap: wrap; gap: 24px; }
+.sf-mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.sf-diff { width: 100%; border-collapse: collapse; font-size: 14px; table-layout: fixed; }
+.sf-diff th, .sf-diff td { border-bottom: 1px solid var(--sf-border); padding: 6px 8px; text-align: left; vertical-align: top; word-break: break-word; }
+.sf-diff th { font-size: 12px; color: var(--sf-text-secondary); font-weight: 600; }
+.sf-diff th:first-child { width: 28%; }
+.sf-diff-field { font-weight: 500; }
+.sf-diff-before { background: #FDF1F1; }
+.sf-diff-after { background: #EEF8F1; }

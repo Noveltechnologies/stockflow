@@ -1,16 +1,265 @@
 @page "/"
 @attribute [Authorize(Policy = Permissions.DashboardView)]
+@using StockFlow.Application.Dashboard
+@implements IDisposable
+@inject IDashboardService DashboardService
 @inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
 
+@*
+  S-07 Dashboard (M8-01, U3): tiles, "Work waiting", stock value by warehouse, recent movements. Every figure follows
+  the user's warehouse scope; the Warehouse filter (URL "warehouseId") narrows everything. Tiles the user may not
+  open are hidden; each tile links to the filtered list behind it.
+*@
 <PageTitle>Dashboard · StockFlow</PageTitle>
 
-<PageHeader Title="Dashboard" />
+<div class="sf-dash-header">
+    <h1 class="sf-title">Dashboard</h1>
+    <div class="sf-dash-filter">
+        <span class="sf-text-secondary sf-dash-filter-label">Warehouse</span>
+        <WarehouseSelect Value="_warehouseId" ValueChanged="OnWarehouseChanged" AllowAll="true" Label="" />
+    </div>
+</div>
 
-@* Placeholder (S-07). The dashboard module replaces this page with tiles, work queues and charts. *@
-<MudPaper Class="sf-card pa-6" Elevation="0">
-    <MudText Typo="Typo.h5" Class="mb-2">Welcome, @CurrentUser.FullName</MudText>
-    <MudText Typo="Typo.body1" Class="sf-text-secondary">
-        Signed in as @string.Join(", ", CurrentUser.Roles).
-        @(CurrentUser.HasAllWarehouses ? "You see all warehouses." : $"You see {CurrentUser.WarehouseIds.Count} assigned warehouse(s).")
-    </MudText>
-</MudPaper>
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_data is null)
+{
+    <div class="sf-dash-tiles">
+        @for (var i = 0; i < 4; i++)
+        {
+            <MudSkeleton Height="96px" SkeletonType="SkeletonType.Rectangle" />
+        }
+    </div>
+}
+else
+{
+    var d = _data;
+    <div class="sf-dash-tiles">
+        @if (d.StockValue is { } value)
+        {
+            <a class="sf-tile" href="@Link("/reports/R02")">
+                <div class="sf-tile-label">Stock value</div>
+                <div class="sf-tile-value">@Fmt.Money(value)</div>
+                <div class="sf-tile-caption">At moving average cost</div>
+            </a>
+        }
+        @if (d.LowStockCount is { } low)
+        {
+            <a class="sf-tile" href="@Link("/inventory/low-stock")">
+                <div class="sf-tile-label">Low-stock items</div>
+                <div class="sf-tile-value @(low > 0 ? "sf-tile-value--warning" : "")">@low.ToString("#,0")</div>
+                <div class="sf-tile-caption">Product-warehouse pairs below minimum</div>
+            </a>
+        }
+        @if (d.ActiveProducts is { } products)
+        {
+            <a class="sf-tile" href="/products?status=active">
+                <div class="sf-tile-label">Active products</div>
+                <div class="sf-tile-value">@products.ToString("#,0")</div>
+                <div class="sf-tile-caption">In @d.ActiveProductCategories categor@(d.ActiveProductCategories == 1 ? "y" : "ies")</div>
+            </a>
+        }
+        @if (d.ActiveWarehouses is { } warehouses)
+        {
+            <a class="sf-tile" href="/warehouses?status=active">
+                <div class="sf-tile-label">Active warehouses</div>
+                <div class="sf-tile-value">@warehouses.ToString("#,0")</div>
+                <div class="sf-tile-caption">@(_warehouseId is null ? "All in your scope" : "Selected warehouse")</div>
+            </a>
+        }
+    </div>
+
+    @if (HasWork(d))
+    {
+        <h2 class="sf-dash-section">Work waiting</h2>
+        <div class="sf-dash-work">
+            @if (d.PurchaseOrdersAwaitingApproval is { } poa)
+            {
+                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?status=Submitted")">
+                    <div class="sf-tile-value">@poa</div>
+                    <div class="sf-tile-caption">POs awaiting approval</div>
+                </a>
+            }
+            @if (d.PurchaseOrdersOpenForReceipt is { } por)
+            {
+                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?status=open")">
+                    <div class="sf-tile-value">@por</div>
+                    <div class="sf-tile-caption">POs open for receipt</div>
+                </a>
+            }
+            @if (d.SalesOrdersAwaitingDispatch is { } so)
+            {
+                <a class="sf-tile sf-tile--small" href="@Link("/sales-orders?status=open")">
+                    <div class="sf-tile-value">@so</div>
+                    <div class="sf-tile-caption">SOs awaiting dispatch</div>
+                </a>
+            }
+            @if (d.TransfersInTransit is { } tr)
+            {
+                <a class="sf-tile sf-tile--small" href="@Link("/inventory/in-transit")">
+                    <div class="sf-tile-value">@tr</div>
+                    <div class="sf-tile-caption">Transfers in transit</div>
+                </a>
+            }
+            @if (d.AdjustmentsAwaitingApproval is { } adj)
+            {
+                <a class="sf-tile sf-tile--small" href="@Link("/adjustments?status=Submitted")">
+                    <div class="sf-tile-value">@adj</div>
+                    <div class="sf-tile-caption">Adjustments awaiting approval</div>
+                </a>
+            }
+        </div>
+    }
+
+    @if (d.StockByWarehouse is not null || d.RecentMovements is not null)
+    {
+        <div class="sf-dash-panels">
+            @if (d.StockByWarehouse is { } byWarehouse)
+            {
+                <MudPaper Class="sf-card sf-dash-panel" Elevation="0">
+                    <h2 class="sf-panel-title">Stock value by warehouse</h2>
+                    @if (byWarehouse.Count == 0)
+                    {
+                        <div class="sf-text-secondary">No stock yet.</div>
+                    }
+                    else
+                    {
+                        var max = Math.Max(byWarehouse.Max(w => w.Value), 1m);
+                        @foreach (var w in byWarehouse)
+                        {
+                            <a class="sf-bar-row" href="/reports/R02?warehouseId=@w.WarehouseId">
+                                <div class="sf-bar-label"><span>@w.Name</span><span class="sf-bar-value">@Fmt.Money(w.Value)</span></div>
+                                <div class="sf-bar-track" role="presentation"><div class="sf-bar-fill" style="width:@BarWidth(w.Value, max)"></div></div>
+                            </a>
+                        }
+                    }
+                </MudPaper>
+            }
+            @if (d.RecentMovements is { } movements)
+            {
+                <MudPaper Class="sf-card sf-dash-panel sf-dash-panel--wide" Elevation="0">
+                    <div class="sf-panel-head">
+                        <h2 class="sf-panel-title">Recent movements</h2>
+                        <a href="@Link("/inventory/movements")">View ledger</a>
+                    </div>
+                    @if (movements.Count == 0)
+                    {
+                        <div class="sf-text-secondary pa-4">No stock movements yet.</div>
+                    }
+                    else
+                    {
+                        <table class="sf-movements">
+                            <thead>
+                                <tr><th>Time</th><th>Document</th><th>Product</th><th>Warehouse</th><th class="sf-num">Qty</th></tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var m in movements)
+                                {
+                                    <tr>
+                                        <td class="sf-text-secondary">@TimeLabel(m.TransactionDate)</td>
+                                        <td>
+                                            @if (m.DocumentRoute is not null && m.DocumentNumber is not null)
+                                            {
+                                                <a href="@m.DocumentRoute">@m.DocumentNumber</a>
+                                            }
+                                            else
+                                            {
+                                                <span>@(m.DocumentNumber ?? "—")</span>
+                                            }
+                                            <div class="sf-caption sf-text-secondary">@m.TypeLabel</div>
+                                        </td>
+                                        <td>@m.Sku · @m.ProductName</td>
+                                        <td>@m.WarehouseName</td>
+                                        <td class="sf-num sf-qty @(m.Quantity > 0 ? "sf-qty--in" : "")">@Fmt.SignedQty(m.Quantity)</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    }
+                </MudPaper>
+            }
+        </div>
+    }
+}
+
+@code {
+    private DashboardDto? _data;
+    private Exception? _error;
+    private int? _warehouseId;
+    private CancellationTokenSource? _cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _warehouseId = UrlState.GetInt(Navigation, "warehouseId");
+        Navigation.LocationChanged += OnLocationChanged;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _cts?.Cancel();
+        _cts = new CancellationTokenSource();
+        var token = _cts.Token;
+        _error = null;
+        try
+        {
+            var data = await DashboardService.GetAsync(_warehouseId, token);
+            if (!token.IsCancellationRequested) _data = data;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+    }
+
+    private void OnWarehouseChanged(int? id) => UrlState.Set(Navigation, "warehouseId", id);
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        var id = UrlState.GetInt(Navigation, "warehouseId");
+        if (id == _warehouseId) return;
+        _warehouseId = id;
+        InvokeAsync(async () =>
+        {
+            _data = null;
+            StateHasChanged();
+            await LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private static bool HasWork(DashboardDto d) => d.PurchaseOrdersAwaitingApproval is not null || d.PurchaseOrdersOpenForReceipt is not null
+                                                   || d.SalesOrdersAwaitingDispatch is not null || d.TransfersInTransit is not null
+                                                   || d.AdjustmentsAwaitingApproval is not null;
+
+    /// <summary>Target list with the dashboard's warehouse filter carried over.</summary>
+    private string Link(string path) =>
+        _warehouseId is { } w ? path + (path.Contains('?') ? "&" : "?") + "warehouseId=" + w : path;
+
+    private static string BarWidth(decimal value, decimal max) =>
+        Math.Clamp(value <= 0 ? 0 : value / max * 100m, 0m, 100m).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+
+    private string TimeLabel(DateTime utc)
+    {
+        var local = Clock.ToBusinessTime(utc);
+        var today = Clock.Today;
+        var date = DateOnly.FromDateTime(local);
+        if (date == today) return local.ToString("HH:mm", Fmt.Culture);
+        if (date == today.AddDays(-1)) return "Yesterday";
+        return Fmt.Date(date);
+    }
+
+    public void Dispose()
+    {
+        Navigation.LocationChanged -= OnLocationChanged;
+        _cts?.Cancel();
+        _cts?.Dispose();
+    }
+}

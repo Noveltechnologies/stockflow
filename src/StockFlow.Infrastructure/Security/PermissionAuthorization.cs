@@ -19,7 +19,8 @@ public sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> opti
     public override async Task<AuthorizationPolicy?> GetPolicyAsync(string policyName)
     {
         if (Permissions.IsKnown(policyName))
-            return new AuthorizationPolicyBuilder().RequireAuthenticatedUser().AddRequirements(new PermissionRequirement(policyName)).Build();
+            return new AuthorizationPolicyBuilder().RequireAuthenticatedUser()
+                .AddRequirements(new PermissionRequirement(policyName), Identity.MfaEnrolledRequirement.Instance).Build();
         return await base.GetPolicyAsync(policyName);
     }
 }

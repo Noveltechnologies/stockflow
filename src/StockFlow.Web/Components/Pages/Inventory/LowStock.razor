@@ -1,0 +1,105 @@
+@page "/inventory/low-stock"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Inventory
+@inject IInventoryQueryService Inventory
+@inject NavigationManager Navigation
+@inject ICurrentUser CurrentUser
+@* S-21 Low stock (BR-INV-10): product+warehouse pairs whose available is below minimum stock, with open PO quantity. *@
+
+<PageTitle>Low stock · StockFlow</PageTitle>
+
+<PageHeader Title="Low stock" Breadcrumbs="_breadcrumbs" />
+
+<FilterBar SearchPlaceholder="Search SKU or name" ExtraKeys="FilterKeys">
+    <WarehouseSelect Value="WarehouseId" ValueChanged="v => Set(WarehouseKey, v)" AllowAll="true" Label="" />
+    <MudSelect T="int?" Value="CategoryId" ValueChanged="v => Set(CategoryKey, v)" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Placeholder="All categories" Clearable="true" aria-label="Category" Class="sf-filter-select">
+        <MudSelectItem T="int?" Value="null">All categories</MudSelectItem>
+        @foreach (var c in _categories)
+        {
+            <MudSelectItem T="int?" Value="c.CategoryId">@c.Name</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+<SfDataGrid @ref="_grid" T="LowStockItemDto" Load="(req, ct) => Inventory.ListLowStockAsync(Filter, req, ct)" Search="@Search"
+            HasFilters="HasFilters" OnClearFilters="ClearFilters" OnRowClick="OpenProduct">
+    <Columns>
+        <PropertyColumn Property="x => x.Sku" Title="SKU" />
+        <PropertyColumn Property="x => x.ProductName" Title="Product" />
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.UnitCode" Title="Unit" />
+        <PropertyColumn Property="x => x.Available" Title="Available" CellClass="sf-num sf-low-cell" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.Available)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.MinimumStock" Title="Minimum" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.MinimumStock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Shortfall" Title="Shortfall" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate><strong>@Fmt.Qty(context.Item.Shortfall)</strong></CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.OpenPurchaseQuantity" Title="Open PO qty" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate><span class="@(context.Item.OpenPurchaseQuantity == 0 ? "sf-text-secondary" : null)">@Fmt.Qty(context.Item.OpenPurchaseQuantity)</span></CellTemplate>
+        </PropertyColumn>
+        @if (CanCreatePurchaseOrders)
+        {
+            <TemplateColumn T="LowStockItemDto" Title="" Sortable="false" CellClass="sf-num">
+                <CellTemplate>
+                    @if (CurrentUser.CanAccessWarehouse(context.Item.WarehouseId))
+                    {
+                        <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.AddShoppingCart"
+                                   Href="@CreatePoUrl(context.Item)" @onclick:stopPropagation="true">Create purchase order</MudButton>
+                    }
+                </CellTemplate>
+            </TemplateColumn>
+        }
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="Nothing is below its minimum stock." Icon="@Icons.Material.Outlined.TaskAlt" />
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private const string WarehouseKey = "warehouseId";
+    private const string CategoryKey = "categoryId";
+    private static readonly IReadOnlyList<string> FilterKeys = [WarehouseKey, CategoryKey];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Inventory", null, disabled: true), new("Low stock", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = WarehouseKey)] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = CategoryKey)] public int? CategoryId { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.SearchKey)] public string? Search { get; set; }
+
+    private SfDataGrid<LowStockItemDto>? _grid;
+    private IReadOnlyList<CategoryRefDto> _categories = [];
+    private string? _lastKey;
+
+    private bool CanCreatePurchaseOrders => CurrentUser.HasPermission(Permissions.PurchaseOrdersCreate);
+    private bool HasFilters => WarehouseId is not null || CategoryId is not null || !string.IsNullOrWhiteSpace(Search);
+    private LowStockFilter Filter => new() { WarehouseId = WarehouseId, CategoryId = CategoryId };
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _categories = await Inventory.ListCategoriesAsync(); }
+        catch (Exception ex) when (ErrorMessages.IsExpected(ex)) { _categories = []; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{WarehouseId}|{CategoryId}|{Search}";
+        if (key == _lastKey) return;
+        var first = _lastKey is null;
+        _lastKey = key;
+        if (!first && _grid is not null) await _grid.Reload();
+    }
+
+    /// <summary>S-30 with the product, warehouse and shortfall filled in.</summary>
+    private static string CreatePoUrl(LowStockItemDto row) =>
+        $"/purchase-orders/new?productId={row.ProductId}&warehouseId={row.WarehouseId}&qty={row.Shortfall.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)}";
+
+    private void OpenProduct(LowStockItemDto row) => Navigation.NavigateTo($"/products/{row.ProductId}?tab=stock");
+
+    private void Set(string key, object? value) => UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [WarehouseKey] = null, [CategoryKey] = null, [FilterBar.SearchKey] = null, ["page"] = null });
+}

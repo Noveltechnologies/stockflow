@@ -1,0 +1,103 @@
+@page "/suppliers"
+@attribute [Authorize(Policy = Permissions.MasterDataView)]
+@using StockFlow.Application.MasterData.Partners
+@implements IDisposable
+@inject ISupplierService Suppliers
+@inject ICurrentUser CurrentUser
+@inject NavigationManager Navigation
+
+<PageTitle>Suppliers · StockFlow</PageTitle>
+<MdStyles />
+
+<PageHeader Title="Suppliers" Breadcrumbs="_breadcrumbs">
+    <Actions>
+        <ExportMenu Export="f => Suppliers.ExportAsync(Filter, _search, f)" />
+        @if (CurrentUser.HasPermission(Permissions.ImportRun))
+        {
+            <MudButton Variant="Variant.Outlined" Href="/imports?entity=suppliers">Import</MudButton>
+        }
+        @if (CurrentUser.HasPermission(Permissions.SuppliersManage))
+        {
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suppliers/new">New supplier</MudButton>
+        }
+    </Actions>
+</PageHeader>
+
+<FilterBar SearchPlaceholder="Search code, name, contact or email" ExtraKeys="@(["status"])">
+    <MudSelect T="ActiveFilter" Value="_status" ValueChanged="OnStatusChanged" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Dense="true" Class="md-filter-select-narrow" aria-label="Status">
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.All">All statuses</MudSelectItem>
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.Active">Active</MudSelectItem>
+        <MudSelectItem T="ActiveFilter" Value="ActiveFilter.Inactive">Inactive</MudSelectItem>
+    </MudSelect>
+</FilterBar>
+
+<MdGrid @ref="_grid" T="SupplierListItemDto" Load="LoadAsync" Search="@_search" Noun="suppliers"
+        HasFilters="@(_search is not null || _status != ActiveFilter.All)" OnClearFilters="ClearFilters"
+        OnRowClick="@(s => Navigation.NavigateTo($"/suppliers/{s.SupplierId}"))">
+    <Columns>
+        <PropertyColumn Property="x => x.Code" Title="Code" />
+        <PropertyColumn Property="x => x.Name" Title="Name" />
+        <PropertyColumn Property="x => x.ContactPerson" Title="Contact" />
+        <PropertyColumn Property="x => x.Phone" Title="Phone" />
+        <PropertyColumn Property="x => x.Email" Title="Email" />
+        <PropertyColumn Property="x => x.City" Title="City" />
+        @if (CurrentUser.HasPermission(Permissions.PurchaseOrdersView))
+        {
+            <PropertyColumn Property="x => x.OpenPurchaseOrders" Title="Open POs" CellClass="sf-num" HeaderClass="sf-num" Sortable="false" />
+        }
+        <PropertyColumn Property="x => x.IsActive" Title="Status"><CellTemplate><StatusBadge Text="@context.Item.Status" /></CellTemplate></PropertyColumn>
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="Suppliers are who you buy from. Add one or import a CSV file.">
+            <Action>
+                @if (CurrentUser.HasPermission(Permissions.SuppliersManage))
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" DropShadow="false" Href="/suppliers/new">New supplier</MudButton>
+                }
+            </Action>
+        </EmptyState>
+    </EmptyContent>
+</MdGrid>
+
+@code {
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Purchasing", null, disabled: true), new("Suppliers", "/suppliers")];
+    private MdGrid<SupplierListItemDto>? _grid;
+    private string? _search;
+    private ActiveFilter _status = ActiveFilter.All;
+    private string _key = "";
+
+    private PartnerFilter Filter => new() { Status = _status };
+
+    protected override void OnInitialized()
+    {
+        ReadUrl();
+        _key = $"{_search}|{_status}";
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void ReadUrl()
+    {
+        _search = UrlState.Get(Navigation, FilterBar.SearchKey) is { Length: > 0 } s ? s : null;
+        _status = Enum.TryParse<ActiveFilter>(UrlState.Get(Navigation, "status"), true, out var st) ? st : ActiveFilter.All;
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        ReadUrl();
+        var key = $"{_search}|{_status}";
+        if (key == _key) return;
+        _key = key;
+        _ = InvokeAsync(async () => { StateHasChanged(); if (_grid is not null) await _grid.ResetAndReload(); });
+    }
+
+    private Task<PagedResult<SupplierListItemDto>> LoadAsync(PageRequest request, CancellationToken ct) => Suppliers.ListAsync(Filter, request, ct);
+
+    private void OnStatusChanged(ActiveFilter value) =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = value == ActiveFilter.All ? null : value.ToString().ToLowerInvariant(), [FilterBar.PageKey] = null });
+
+    private void ClearFilters() =>
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [FilterBar.SearchKey] = null, ["status"] = null, [FilterBar.PageKey] = null });
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

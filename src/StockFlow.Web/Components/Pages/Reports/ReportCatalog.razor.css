@@ -1,0 +1,8 @@
+.sf-report-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.sf-report-card { display: block; background: var(--sf-surface); border: 1px solid var(--sf-border); border-radius: var(--sf-radius-card); padding: 14px 16px; color: var(--sf-text); text-decoration: none; transition: border-color .15s; }
+.sf-report-card:hover, .sf-report-card:focus-visible { border-color: var(--sf-primary); }
+.sf-report-card--na { opacity: .7; }
+.sf-report-code { font-size: 12px; font-weight: 600; color: var(--sf-primary); }
+.sf-report-name { font-weight: 600; margin: 2px 0 4px; }
+.sf-report-desc { font-size: 13px; color: var(--sf-text-secondary); }
+.sf-report-na { margin-top: 6px; color: #8A5300; }

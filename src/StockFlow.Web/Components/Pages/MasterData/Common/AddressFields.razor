@@ -1,0 +1,36 @@
+@* Address block for master-data forms. Field names for server errors: {Prefix}AddressLine1, {Prefix}City, ... (camelCase). *@
+<div class="md-span-2">
+    <MudTextField T="string" @bind-Value="Address.Line1" Label="Address line 1" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="200"
+                  Required="Required" RequiredError="Address line 1 is required." Disabled="Disabled"
+                  Error="@Errors.Has(F("AddressLine1"))" ErrorText="@Errors.For(F("AddressLine1"))" />
+</div>
+<div class="md-span-2">
+    <MudTextField T="string" @bind-Value="Address.Line2" Label="Address line 2" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="200"
+                  Disabled="Disabled" Error="@Errors.Has(F("AddressLine2"))" ErrorText="@Errors.For(F("AddressLine2"))" />
+</div>
+<MudTextField T="string" @bind-Value="Address.City" Label="City" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="100"
+              Required="Required" RequiredError="City is required." Disabled="Disabled"
+              Error="@Errors.Has(F("City"))" ErrorText="@Errors.For(F("City"))" />
+<MudTextField T="string" @bind-Value="Address.Region" Label="Region" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="100"
+              Disabled="Disabled" Error="@Errors.Has(F("Region"))" ErrorText="@Errors.For(F("Region"))" />
+<MudTextField T="string" @bind-Value="Address.PostalCode" Label="Postal code" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="20"
+              Disabled="Disabled" Error="@Errors.Has(F("PostalCode"))" ErrorText="@Errors.For(F("PostalCode"))" />
+<MudTextField T="string" @bind-Value="Address.Country" Label="Country" Variant="Variant.Outlined" Margin="Margin.Dense" MaxLength="100"
+              Required="Required" RequiredError="Country is required." Disabled="Disabled"
+              Error="@Errors.Has(F("Country"))" ErrorText="@Errors.For(F("Country"))" />
+
+@code {
+    [Parameter, EditorRequired] public AddressModel Address { get; set; } = default!;
+    [Parameter, EditorRequired] public FormErrors Errors { get; set; } = default!;
+    /// <summary>"" for warehouses/suppliers ("addressLine1"), "billing" / "shipping" for customers ("billingAddressLine1").</summary>
+    [Parameter] public string Prefix { get; set; } = "";
+    /// <summary>Warehouses require line 1, city and country.</summary>
+    [Parameter] public bool Required { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private string F(string name)
+    {
+        if (Prefix.Length > 0) return Prefix + name;
+        return char.ToLowerInvariant(name[0]) + name[1..];
+    }
+}

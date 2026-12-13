@@ -8,7 +8,11 @@
 @inject NavigationManager Navigation
 @inject ISettingsServiceAccessor Settings
 
-@* S-01 Sign in. Static SSR: the form posts to the server, which sets the auth cookie through SignInManager. *@
+@*
+  S-01 Sign in. Static SSR: the forms post to the server, which sets the auth cookie through SignInManager.
+  Step 1: email + password. Step 2 (accounts with MFA): 6-digit authenticator code, or a recovery code (U5).
+  A System Administrator without MFA is signed in but sent to /account/mfa (SEC-03, enforced server-side).
+*@
 <PageTitle>Sign in · StockFlow</PageTitle>
 
 <div class="sf-signin-card">
@@ -16,77 +20,174 @@
         <span class="sf-logo" aria-hidden="true">S</span>
         <span class="sf-brand-name">@_companyName</span>
     </div>
-    <h1 class="sf-title">Sign in</h1>
 
-    @if (_error is not null)
+    @if (_step == Step.Password)
     {
-        <div class="sf-alert sf-alert--error" role="alert">@_error</div>
-    }
-
-    <EditForm Model="Input" method="post" OnValidSubmit="SignInAsync" FormName="sign-in" novalidate>
-        <DataAnnotationsValidator />
-        <div class="sf-field">
-            <label for="email">Email</label>
-            <InputText id="email" @bind-Value="Input!.Email" type="email" autocomplete="username" autofocus aria-required="true" />
-            <ValidationMessage For="() => Input!.Email" class="sf-field-error" />
-        </div>
-        <div class="sf-field">
-            <label for="password">Password</label>
-            <div class="sf-password">
-                <InputText id="password" @bind-Value="Input!.Password" type="password" autocomplete="current-password" aria-required="true" />
-                <button type="button" class="sf-password-toggle" data-toggle-password="password" aria-label="Show password">Show</button>
+        <h1 class="sf-title">Sign in</h1>
+        @if (_error is not null)
+        {
+            <div class="sf-alert sf-alert--error" role="alert">@_error</div>
+        }
+        <EditForm Model="Input" method="post" OnValidSubmit="SignInAsync" FormName="sign-in" novalidate>
+            <DataAnnotationsValidator />
+            <div class="sf-field">
+                <label for="email">Email</label>
+                <InputText id="email" @bind-Value="Input!.Email" type="email" autocomplete="username" autofocus aria-required="true" />
+                <ValidationMessage For="() => Input!.Email" class="sf-field-error" />
             </div>
-            <ValidationMessage For="() => Input!.Password" class="sf-field-error" />
-        </div>
-        <button type="submit" class="sf-button sf-button--primary sf-button--block">Sign in</button>
-        <div class="sf-signin-links">
-            <a href="/forgot-password">Forgot password?</a>
-        </div>
-    </EditForm>
+            <div class="sf-field">
+                <label for="password">Password</label>
+                <div class="sf-password">
+                    <InputText id="password" @bind-Value="Input!.Password" type="password" autocomplete="current-password" aria-required="true" />
+                    <button type="button" class="sf-password-toggle" data-toggle-password="password" aria-label="Show password">Show</button>
+                </div>
+                <ValidationMessage For="() => Input!.Password" class="sf-field-error" />
+            </div>
+            <button type="submit" class="sf-button sf-button--primary sf-button--block">Sign in</button>
+            <div class="sf-signin-links">
+                <a href="/forgot-password">Forgot password?</a>
+            </div>
+        </EditForm>
+    }
+    else
+    {
+        var recovery = _step == Step.Recovery;
+        <h1 class="sf-title">Two-step verification</h1>
+        <p class="sf-text-secondary sf-signin-help">
+            @(recovery ? "Enter one of your recovery codes. Each code works once." : "Enter the 6-digit code from your authenticator app.")
+        </p>
+        @if (_error is not null)
+        {
+            <div class="sf-alert sf-alert--error" role="alert">@_error</div>
+        }
+        <EditForm Model="Code" method="post" OnValidSubmit="VerifyCodeAsync" FormName="sign-in-code" novalidate>
+            <DataAnnotationsValidator />
+            <input type="hidden" name="Code.Recovery" value="@(recovery ? "true" : "false")" />
+            <div class="sf-field">
+                <label for="code">@(recovery ? "Recovery code" : "Code")</label>
+                @if (recovery)
+                {
+                    <InputText id="code" @bind-Value="Code!.Value" autocomplete="off" autofocus aria-required="true" />
+                }
+                else
+                {
+                    <InputText id="code" @bind-Value="Code!.Value" inputmode="numeric" autocomplete="one-time-code" maxlength="7" autofocus aria-required="true" />
+                }
+                <ValidationMessage For="() => Code!.Value" class="sf-field-error" />
+            </div>
+            <button type="submit" class="sf-button sf-button--primary sf-button--block">Verify</button>
+            <div class="sf-signin-links">
+                @if (recovery)
+                {
+                    <a href="@StepUrl("code")">Use your authenticator app instead</a>
+                }
+                else
+                {
+                    <a href="@StepUrl("recovery")">Use a recovery code instead</a>
+                }
+                <span aria-hidden="true"> · </span>
+                <a href="/sign-in">Start over</a>
+            </div>
+        </EditForm>
+    }
 </div>
 <script src="@Assets["js/sign-in.js"]"></script>
 
 @code {
+    private enum Step { Password, Code, Recovery }
+
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    [SupplyParameterFromForm]
+    [SupplyParameterFromForm(FormName = "sign-in")]
     private SignInInput? Input { get; set; }
+
+    [SupplyParameterFromForm(FormName = "sign-in-code")]
+    private CodeInput? Code { get; set; }
 
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }
 
+    [SupplyParameterFromQuery(Name = "step")]
+    private string? StepParameter { get; set; }
+
+    private Step _step = Step.Password;
     private string? _error;
     private string _companyName = "StockFlow";
 
     protected override async Task OnInitializedAsync()
     {
         Input ??= new SignInInput();
+        Code ??= new CodeInput();
         _companyName = await Settings.GetCompanyNameAsync();
-        if (HttpMethods.IsGet(HttpContext.Request.Method) && HttpContext.User.Identity?.IsAuthenticated == true)
-            Navigation.NavigateTo(SafeReturnUrl, forceLoad: true);
+        if (HttpMethods.IsGet(HttpContext.Request.Method))
+        {
+            if (HttpContext.User.Identity?.IsAuthenticated == true)
+            {
+                Navigation.NavigateTo(SafeReturnUrl, forceLoad: true);
+                return;
+            }
+            if (StepParameter is "code" or "recovery")
+            {
+                if (await SignInService.HasPendingTwoFactorAsync())
+                    _step = StepParameter == "recovery" ? Step.Recovery : Step.Code;
+                else
+                    _error = ISignInService.CodeStepExpiredMessage;
+            }
+        }
+        else if (Code.Recovery is not null)
+        {
+            _step = Code.Recovery == "true" ? Step.Recovery : Step.Code;
+        }
     }
 
     private async Task SignInAsync()
     {
         var result = await SignInService.PasswordSignInAsync(Input!.Email, Input.Password);
-        if (result.Succeeded)
+        Input!.Password = "";
+        if (result.Outcome == SignInOutcome.RequiresTwoFactor)
         {
-            Navigation.NavigateTo(SafeReturnUrl, forceLoad: true);
+            Navigation.NavigateTo(StepUrl("code"), forceLoad: true);
             return;
         }
-        _error = result.Outcome == SignInOutcome.RequiresTwoFactor
-            ? "Enter the 6-digit code from your authenticator app."
-            : result.Message;
-        Input!.Password = "";
+        if (result.Succeeded)
+        {
+            Complete(result);
+            return;
+        }
+        _error = result.Message;
     }
 
+    private async Task VerifyCodeAsync()
+    {
+        var recovery = _step == Step.Recovery;
+        var result = await SignInService.TwoFactorSignInAsync(Code!.Value, recovery);
+        if (result.Succeeded)
+        {
+            Complete(result);
+            return;
+        }
+        Code!.Value = "";
+        if (!await SignInService.HasPendingTwoFactorAsync() && result.Outcome != SignInOutcome.LockedOut)
+        {
+            _step = Step.Password;
+            _error = ISignInService.CodeStepExpiredMessage;
+            return;
+        }
+        _error = result.Message ?? ISignInService.WrongCodeMessage;
+    }
+
+    private void Complete(SignInResult result)
+    {
+        var target = result.MfaSetupRequired ? $"{MfaPolicy.SetupPath}?returnUrl={Uri.EscapeDataString(SafeReturnUrl)}" : SafeReturnUrl;
+        Navigation.NavigateTo(target, forceLoad: true);
+    }
+
+    private string StepUrl(string step) =>
+        $"/sign-in?step={step}" + (string.IsNullOrEmpty(ReturnUrl) ? "" : "&returnUrl=" + Uri.EscapeDataString(ReturnUrl));
+
     /// <summary>Only local paths (no open redirect).</summary>
-    private string SafeReturnUrl =>
-        !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/\\")
-            && !ReturnUrl.StartsWith("/sign-in", StringComparison.OrdinalIgnoreCase)
-            ? ReturnUrl
-            : "/";
+    private string SafeReturnUrl => LocalUrl.Safe(ReturnUrl);
 
     private sealed class SignInInput
     {
@@ -96,5 +197,13 @@
 
         [Required(ErrorMessage = "Password is required.")]
         public string Password { get; set; } = "";
+    }
+
+    private sealed class CodeInput
+    {
+        [Required(ErrorMessage = "Enter the code.")]
+        public string Value { get; set; } = "";
+
+        public string? Recovery { get; set; }
     }
 }

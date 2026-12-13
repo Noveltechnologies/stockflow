@@ -1,0 +1,184 @@
+@page "/inventory/movements"
+@attribute [Authorize(Policy = Permissions.InventoryView)]
+@using StockFlow.Application.Inventory
+@using StockFlow.Application.Lookups
+@using StockFlow.Domain.Enums
+@inject IInventoryQueryService Inventory
+@inject IProductLookupService Products
+@inject NavigationManager Navigation
+@inject IBusinessClock Clock
+@*
+  S-20 Movement ledger (R04): read-only ledger rows. Date range defaults to this month (business time zone).
+  Reversal rows show a "Reversal of" link to the original document's rows.
+*@
+
+<PageTitle>Movements · StockFlow</PageTitle>
+
+<PageHeader Title="Movement ledger" Breadcrumbs="_breadcrumbs" />
+
+<FilterBar SearchPlaceholder="Search SKU, name or document" ShowDateRange="true" ExtraKeys="FilterKeys">
+    <WarehouseSelect Value="WarehouseId" ValueChanged="v => Set(WarehouseKey, v)" AllowAll="true" Label="" />
+    <div class="sf-filter-select">
+        <ProductPicker Value="_product" ValueChanged="OnProductChanged" Label="Product" />
+    </div>
+    <MudSelect T="TransactionType?" Value="Type" ValueChanged="v => Set(TypeKey, v?.ToString())" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Placeholder="All types" Clearable="true" aria-label="Transaction type" Class="sf-filter-select">
+        <MudSelectItem T="TransactionType?" Value="null">All types</MudSelectItem>
+        @foreach (var t in Enum.GetValues<TransactionType>().Where(t => t is not (TransactionType.CustomerReturn or TransactionType.SupplierReturn)))
+        {
+            <MudSelectItem T="TransactionType?" Value="t">@EnumDisplay.Label(t)</MudSelectItem>
+        }
+    </MudSelect>
+    <MudSelect T="Guid?" Value="UserId" ValueChanged="v => Set(UserKey, v)" Variant="Variant.Outlined" Margin="Margin.Dense"
+               Placeholder="All users" Clearable="true" aria-label="User" Class="sf-filter-select">
+        <MudSelectItem T="Guid?" Value="null">All users</MudSelectItem>
+        @foreach (var u in _users)
+        {
+            <MudSelectItem T="Guid?" Value="u.UserId">@u.FullName</MudSelectItem>
+        }
+    </MudSelect>
+</FilterBar>
+
+@if (SourceType is not null && SourceId is not null)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mb-3">
+        Showing all rows of one document (original and reversal).
+        <MudLink Href="/inventory/movements" Class="ml-2">Show all movements</MudLink>
+    </MudAlert>
+}
+
+<SfDataGrid @ref="_grid" T="StockTransactionListItemDto" Load="(req, ct) => Inventory.ListTransactionsAsync(Filter, req, ct)" Search="@Search"
+            HasFilters="HasFilters" OnClearFilters="ClearFilters">
+    <Columns>
+        <PropertyColumn Property="x => x.TransactionDate" Title="Time">
+            <CellTemplate>@Fmt.DateTime(context.Item.TransactionDate, Clock)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.DocumentNumber" Title="Document">
+            <CellTemplate>
+                <a href="@DocumentUrl(context.Item.SourceType, context.Item.SourceId)">@(context.Item.DocumentNumber ?? $"#{context.Item.SourceId}")</a>
+                @if (context.Item.ReversesTransactionId is { } original)
+                {
+                    <div class="sf-reversal">
+                        <a href="@ReversalLink(context.Item)">Reversal of #@original</a>
+                    </div>
+                }
+            </CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.TransactionType" Title="Type">
+            <CellTemplate>@EnumDisplay.Label(context.Item.TransactionType)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.Sku" Title="SKU" />
+        <PropertyColumn Property="x => x.ProductName" Title="Product" />
+        <PropertyColumn Property="x => x.WarehouseName" Title="Warehouse" />
+        <PropertyColumn Property="x => x.QuantityIn" Title="In" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@(context.Item.QuantityIn > 0 ? Fmt.Qty(context.Item.QuantityIn) : "")</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.QuantityOut" Title="Out" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@(context.Item.QuantityOut > 0 ? Fmt.Qty(context.Item.QuantityOut) : "")</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.BalanceAfter" Title="Balance after" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Qty(context.Item.BalanceAfter)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.UnitCost" Title="Unit cost" CellClass="sf-num" HeaderClass="sf-num">
+            <CellTemplate>@Fmt.Price(context.Item.UnitCost)</CellTemplate>
+        </PropertyColumn>
+        <PropertyColumn Property="x => x.UserName" Title="User" />
+    </Columns>
+    <EmptyContent>
+        <EmptyState Message="No stock movements in this period. Posted receipts, dispatches, adjustments and transfers appear here." Icon="@Icons.Material.Outlined.SwapVert" />
+    </EmptyContent>
+</SfDataGrid>
+
+@code {
+    private const string WarehouseKey = "warehouseId";
+    private const string ProductKey = "productId";
+    private const string TypeKey = "type";
+    private const string UserKey = "userId";
+    private const string SourceTypeKey = "sourceType";
+    private const string SourceIdKey = "sourceId";
+    private static readonly IReadOnlyList<string> FilterKeys = [WarehouseKey, ProductKey, TypeKey, UserKey, SourceTypeKey, SourceIdKey];
+    private readonly List<BreadcrumbItem> _breadcrumbs = [new("Inventory", null, disabled: true), new("Movements", null, disabled: true)];
+
+    [SupplyParameterFromQuery(Name = WarehouseKey)] public int? WarehouseId { get; set; }
+    [SupplyParameterFromQuery(Name = ProductKey)] public int? ProductId { get; set; }
+    [SupplyParameterFromQuery(Name = TypeKey)] public string? TypeText { get; set; }
+    [SupplyParameterFromQuery(Name = UserKey)] public Guid? UserId { get; set; }
+    [SupplyParameterFromQuery(Name = SourceTypeKey)] public string? SourceTypeText { get; set; }
+    [SupplyParameterFromQuery(Name = SourceIdKey)] public int? SourceId { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.FromKey)] public string? FromText { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.ToKey)] public string? ToText { get; set; }
+    [SupplyParameterFromQuery(Name = FilterBar.SearchKey)] public string? Search { get; set; }
+
+    private SfDataGrid<StockTransactionListItemDto>? _grid;
+    private IReadOnlyList<UserRefDto> _users = [];
+    private ProductLookupDto? _product;
+    private string? _lastKey;
+
+    private TransactionType? Type => Enum.TryParse<TransactionType>(TypeText, true, out var t) ? t : null;
+    private PostingSourceType? SourceType => Enum.TryParse<PostingSourceType>(SourceTypeText, true, out var s) ? s : null;
+    private DateOnly? From => DateOnly.TryParseExact(FromText, "yyyy-MM-dd", out var d) ? d : null;
+    private DateOnly? To => DateOnly.TryParseExact(ToText, "yyyy-MM-dd", out var d) ? d : null;
+    private bool DocumentView => SourceType is not null && SourceId is not null;
+    private bool HasFilters => WarehouseId is not null || ProductId is not null || Type is not null || UserId is not null || From is not null
+                               || To is not null || DocumentView || !string.IsNullOrWhiteSpace(Search);
+
+    private StockTransactionFilter Filter => new()
+    {
+        WarehouseId = WarehouseId,
+        ProductId = ProductId,
+        TransactionType = Type,
+        UserId = UserId,
+        From = From,
+        To = To,
+        SourceType = DocumentView ? SourceType : null,
+        SourceId = DocumentView ? SourceId : null,
+        AllDates = DocumentView && From is null && To is null,
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        try { _users = await Inventory.ListUsersAsync(); }
+        catch (Exception ex) when (ErrorMessages.IsExpected(ex)) { _users = []; }
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ProductId is { } pid && _product?.ProductId != pid)
+        {
+            try { _product = await Products.GetAsync(pid); }
+            catch (Exception ex) when (ErrorMessages.IsExpected(ex)) { _product = null; }
+        }
+        else if (ProductId is null) _product = null;
+
+        var key = $"{WarehouseId}|{ProductId}|{Type}|{UserId}|{SourceType}|{SourceId}|{From}|{To}|{Search}";
+        if (key == _lastKey) return;
+        var first = _lastKey is null;
+        _lastKey = key;
+        if (!first && _grid is not null) await _grid.Reload();
+    }
+
+    private void OnProductChanged(ProductLookupDto? product)
+    {
+        _product = product;
+        Set(ProductKey, product?.ProductId);
+    }
+
+    private static string DocumentUrl(PostingSourceType type, int id) => type switch
+    {
+        PostingSourceType.GoodsReceipt => $"/goods-receipts/{id}",
+        PostingSourceType.SalesDispatch => $"/dispatches/{id}",
+        PostingSourceType.StockAdjustment => $"/adjustments/{id}",
+        _ => $"/transfers/{id}",
+    };
+
+    private static string ReversalLink(StockTransactionListItemDto row) =>
+        $"/inventory/movements?{SourceTypeKey}={row.SourceType}&{SourceIdKey}={row.SourceId}";
+
+    private void Set(string key, object? value) => UrlState.Set(Navigation, new Dictionary<string, object?> { [key] = value, ["page"] = null });
+
+    private void ClearFilters() => UrlState.Set(Navigation, new Dictionary<string, object?>
+    {
+        [WarehouseKey] = null, [ProductKey] = null, [TypeKey] = null, [UserKey] = null, [SourceTypeKey] = null, [SourceIdKey] = null,
+        [FilterBar.FromKey] = null, [FilterBar.ToKey] = null, [FilterBar.SearchKey] = null, ["page"] = null,
+    });
+}

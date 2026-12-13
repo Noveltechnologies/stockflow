@@ -1,0 +1,32 @@
+@inject NavigationManager Navigation
+@* Error page state: the UI-spec message with Retry; version_conflict shows Reload instead. *@
+@if (Error is not null)
+{
+    <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Class="sf-error-banner mb-4" Dense="true">
+        <div class="sf-error-banner-row">
+            <span class="sf-preline">@ErrorMessages.For(Error, TraceId)</span>
+            @if (ErrorMessages.IsVersionConflict(Error) || ErrorMessages.CodeOf(Error) is "invalid_transition" or "idempotency_mismatch")
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" OnClick="ReloadAsync">Reload</MudButton>
+            }
+            else if (OnRetry.HasDelegate)
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Error" OnClick="OnRetry">Retry</MudButton>
+            }
+        </div>
+    </MudAlert>
+}
+
+@code {
+    [Parameter] public Exception? Error { get; set; }
+    [Parameter] public string? TraceId { get; set; }
+    [Parameter] public EventCallback OnRetry { get; set; }
+    /// <summary>Reload handler; default reloads the page.</summary>
+    [Parameter] public EventCallback OnReload { get; set; }
+
+    private async Task ReloadAsync()
+    {
+        if (OnReload.HasDelegate) await OnReload.InvokeAsync();
+        else Navigation.Refresh(forceReload: true);
+    }
+}

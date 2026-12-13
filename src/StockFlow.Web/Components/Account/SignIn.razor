@@ -1,0 +1,100 @@
+@page "/sign-in"
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@layout EmptyLayout
+@using System.ComponentModel.DataAnnotations
+@using StockFlow.Application.Account
+@inject ISignInService SignInService
+@inject NavigationManager Navigation
+@inject ISettingsServiceAccessor Settings
+
+@* S-01 Sign in. Static SSR: the form posts to the server, which sets the auth cookie through SignInManager. *@
+<PageTitle>Sign in · StockFlow</PageTitle>
+
+<div class="sf-signin-card">
+    <div class="sf-brand sf-brand--large">
+        <span class="sf-logo" aria-hidden="true">S</span>
+        <span class="sf-brand-name">@_companyName</span>
+    </div>
+    <h1 class="sf-title">Sign in</h1>
+
+    @if (_error is not null)
+    {
+        <div class="sf-alert sf-alert--error" role="alert">@_error</div>
+    }
+
+    <EditForm Model="Input" method="post" OnValidSubmit="SignInAsync" FormName="sign-in" novalidate>
+        <DataAnnotationsValidator />
+        <div class="sf-field">
+            <label for="email">Email</label>
+            <InputText id="email" @bind-Value="Input!.Email" type="email" autocomplete="username" autofocus aria-required="true" />
+            <ValidationMessage For="() => Input!.Email" class="sf-field-error" />
+        </div>
+        <div class="sf-field">
+            <label for="password">Password</label>
+            <div class="sf-password">
+                <InputText id="password" @bind-Value="Input!.Password" type="password" autocomplete="current-password" aria-required="true" />
+                <button type="button" class="sf-password-toggle" data-toggle-password="password" aria-label="Show password">Show</button>
+            </div>
+            <ValidationMessage For="() => Input!.Password" class="sf-field-error" />
+        </div>
+        <button type="submit" class="sf-button sf-button--primary sf-button--block">Sign in</button>
+        <div class="sf-signin-links">
+            <a href="/forgot-password">Forgot password?</a>
+        </div>
+    </EditForm>
+</div>
+<script src="@Assets["js/sign-in.js"]"></script>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm]
+    private SignInInput? Input { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+
+    private string? _error;
+    private string _companyName = "StockFlow";
+
+    protected override async Task OnInitializedAsync()
+    {
+        Input ??= new SignInInput();
+        _companyName = await Settings.GetCompanyNameAsync();
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && HttpContext.User.Identity?.IsAuthenticated == true)
+            Navigation.NavigateTo(SafeReturnUrl, forceLoad: true);
+    }
+
+    private async Task SignInAsync()
+    {
+        var result = await SignInService.PasswordSignInAsync(Input!.Email, Input.Password);
+        if (result.Succeeded)
+        {
+            Navigation.NavigateTo(SafeReturnUrl, forceLoad: true);
+            return;
+        }
+        _error = result.Outcome == SignInOutcome.RequiresTwoFactor
+            ? "Enter the 6-digit code from your authenticator app."
+            : result.Message;
+        Input!.Password = "";
+    }
+
+    /// <summary>Only local paths (no open redirect).</summary>
+    private string SafeReturnUrl =>
+        !string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith('/') && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/\\")
+            && !ReturnUrl.StartsWith("/sign-in", StringComparison.OrdinalIgnoreCase)
+            ? ReturnUrl
+            : "/";
+
+    private sealed class SignInInput
+    {
+        [Required(ErrorMessage = "Email is required.")]
+        [EmailAddress(ErrorMessage = "Enter a valid email address.")]
+        public string Email { get; set; } = "";
+
+        [Required(ErrorMessage = "Password is required.")]
+        public string Password { get; set; } = "";
+    }
+}

@@ -1,0 +1,16 @@
+@page "/"
+@attribute [Authorize(Policy = Permissions.DashboardView)]
+@inject ICurrentUser CurrentUser
+
+<PageTitle>Dashboard · StockFlow</PageTitle>
+
+<PageHeader Title="Dashboard" />
+
+@* Placeholder (S-07). The dashboard module replaces this page with tiles, work queues and charts. *@
+<MudPaper Class="sf-card pa-6" Elevation="0">
+    <MudText Typo="Typo.h5" Class="mb-2">Welcome, @CurrentUser.FullName</MudText>
+    <MudText Typo="Typo.body1" Class="sf-text-secondary">
+        Signed in as @string.Join(", ", CurrentUser.Roles).
+        @(CurrentUser.HasAllWarehouses ? "You see all warehouses." : $"You see {CurrentUser.WarehouseIds.Count} assigned warehouse(s).")
+    </MudText>
+</MudPaper>

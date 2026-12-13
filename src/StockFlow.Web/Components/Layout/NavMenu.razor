@@ -1,18 +1,79 @@
-﻿<div class="top-row ps-3 navbar navbar-dark">
-    <div class="container-fluid">
-        <a class="navbar-brand" href="">StockFlow</a>
-    </div>
-</div>
+@using StockFlow.Application.Navigation
+@implements IDisposable
+@inject ICurrentUser CurrentUser
+@inject INavBadgeService Badges
+@inject NavigationManager Navigation
+@inject ILogger<NavMenu> Logger
 
-<input type="checkbox" title="Navigation menu" class="navbar-toggler" />
+<nav aria-label="Main navigation" class="@(Collapsed ? "sf-navmenu sf-navmenu--collapsed" : "sf-navmenu")">
+    <MudNavMenu Color="Color.Primary" Dense="true">
+        @foreach (var group in _groups)
+        {
+            @if (group.Title is not null)
+            {
+                @if (Collapsed)
+                {
+                    <MudDivider Class="my-2" />
+                }
+                else
+                {
+                    <div class="sf-nav-group">@group.Title.ToUpperInvariant()</div>
+                }
+            }
+            @foreach (var item in group.Items)
+            {
+                var count = CountFor(item.Badge);
+                <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="@(item.Href == "/" ? NavLinkMatch.All : NavLinkMatch.Prefix)"
+                            title="@item.Title">
+                    <span class="sf-nav-label">@item.Title</span>
+                    @if (count > 0)
+                    {
+                        <span class="sf-nav-badge" aria-label="@($"{count} waiting for approval")">@count</span>
+                    }
+                </MudNavLink>
+            }
+        }
+    </MudNavMenu>
+</nav>
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
-    <nav class="nav flex-column" aria-label="Main navigation">
-        <div class="nav-item px-3">
-            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
-                <span class="bi bi-house-door-fill-nav-menu" aria-hidden="true"></span> Dashboard
-            </NavLink>
-        </div>
-        @* Module links (Products, Warehouses, Inventory, Purchases, Sales, Reports…) are added as each phase lands. *@
-    </nav>
-</div>
+@code {
+    [Parameter] public bool Collapsed { get; set; }
+
+    private IReadOnlyList<NavGroup> _groups = [];
+    private NavBadgeCounts _counts = new(null, null, null);
+
+    protected override async Task OnInitializedAsync()
+    {
+        _groups = NavCatalog.For(CurrentUser.HasPermission);
+        Navigation.LocationChanged += OnLocationChanged;
+        await LoadCountsAsync();
+    }
+
+    private async Task LoadCountsAsync()
+    {
+        try
+        {
+            _counts = await Badges.GetCountsAsync();
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "Navigation badge counts could not be loaded");
+        }
+    }
+
+    private async void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        await LoadCountsAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private int CountFor(NavBadge badge) => badge switch
+    {
+        NavBadge.PurchaseOrders => _counts.PurchaseOrders ?? 0,
+        NavBadge.Adjustments => _counts.Adjustments ?? 0,
+        NavBadge.Transfers => _counts.Transfers ?? 0,
+        _ => 0,
+    };
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

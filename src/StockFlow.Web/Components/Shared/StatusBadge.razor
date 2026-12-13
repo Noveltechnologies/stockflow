@@ -1,0 +1,32 @@
+@using StockFlow.Domain.Enums
+@* Status badge (UI spec "Status badges"): colour per status AND the text label (never colour alone). *@
+<span class="@($"sf-badge sf-badge--{Tone}")" title="@Label">@Label</span>
+
+@code {
+    /// <summary>A status enum value (PurchaseOrderStatus, TransferStatus, ...) or use <see cref="Text"/>.</summary>
+    [Parameter] public Enum? Status { get; set; }
+
+    /// <summary>Status label as text, e.g. "Partially Received", "Active".</summary>
+    [Parameter] public string? Text { get; set; }
+
+    private string Label => Status is not null ? EnumDisplay.Label(Status) : Text ?? "";
+
+    private string Tone => ToneFor(Label);
+
+    public static string ToneFor(string label) => label.Replace(" ", "").ToLowerInvariant() switch
+    {
+        "draft" => "gray",
+        "submitted" => "amber",
+        "approved" or "confirmed" => "blue",
+        "partiallyreceived" or "partiallydispatched" => "teal",
+        "fullyreceived" or "fullydispatched" or "received" or "posted" => "green",
+        "intransit" => "purple",
+        "variancereview" => "orange",
+        "closed" => "slate",
+        "cancelled" => "red-outline",
+        "reversed" => "gray-outline",
+        "active" => "green",
+        "inactive" => "gray-outline",
+        _ => "gray",
+    };
+}

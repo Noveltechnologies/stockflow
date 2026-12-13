@@ -1,0 +1,39 @@
+@using StockFlow.Application.Search
+@inject ISearchService Search
+@inject NavigationManager Navigation
+
+<div class="sf-global-search" role="search">
+    <MudAutocomplete T="SearchResultDto" Value="_selected" ValueChanged="OnSelected" SearchFunc="SearchAsync"
+                     ToStringFunc="@(r => r?.Title)" Placeholder="Search PO-2026-..., SKU or name"
+                     Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" IconSize="Size.Small"
+                     Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="300" MinCharacters="2"
+                     ResetValueOnEmptyText="true" CoerceText="false" Clearable="true" MaxItems="8"
+                     aria-label="Global search">
+        <ItemTemplate Context="r">
+            <div class="sf-search-item">
+                <span class="sf-search-kind">@r.Kind</span>
+                <span class="sf-search-title">@r.Title</span>
+                @if (r.Subtitle is not null)
+                {
+                    <span class="sf-text-secondary"> · @r.Subtitle</span>
+                }
+            </div>
+        </ItemTemplate>
+        <NoItemsTemplate>
+            <div class="pa-2 sf-text-secondary">No matches</div>
+        </NoItemsTemplate>
+    </MudAutocomplete>
+</div>
+
+@code {
+    private SearchResultDto? _selected;
+
+    private async Task<IEnumerable<SearchResultDto>> SearchAsync(string? text, CancellationToken cancellationToken) =>
+        string.IsNullOrWhiteSpace(text) ? [] : await Search.SearchAsync(text.Trim(), cancellationToken);
+
+    private void OnSelected(SearchResultDto? result)
+    {
+        _selected = null;
+        if (result is not null) Navigation.NavigateTo(result.Url);
+    }
+}

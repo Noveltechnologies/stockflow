@@ -1,0 +1,17 @@
+<div class="sf-system-page">
+    <MudPaper Class="sf-card pa-8" Elevation="0">
+        <MudText Typo="Typo.h4" Class="mb-2">@Title</MudText>
+        <MudText Typo="Typo.body1" Class="sf-text-secondary mb-6">@Message</MudText>
+        @if (ChildContent is not null)
+        {
+            @ChildContent
+        }
+        <MudButton Href="/" Variant="Variant.Filled" Color="Color.Primary" DropShadow="false">Dashboard</MudButton>
+    </MudPaper>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

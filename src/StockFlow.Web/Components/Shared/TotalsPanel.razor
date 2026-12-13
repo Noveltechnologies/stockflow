@@ -1,0 +1,18 @@
+@using StockFlow.Domain.Calculations
+@* Sub-total, discount, tax, grand total. Server values after save; a preview (labelled) while editing. *@
+<div class="sf-totals" aria-label="Totals">
+    <div class="sf-totals-row"><span>Sub-total</span><span class="sf-num">@Fmt.Money(Totals.SubTotal)</span></div>
+    <div class="sf-totals-row"><span>Discount</span><span class="sf-num">@Fmt.Money(-Totals.DiscountTotal)</span></div>
+    <div class="sf-totals-row"><span>Tax</span><span class="sf-num">@Fmt.Money(Totals.TaxTotal)</span></div>
+    <div class="sf-totals-row sf-totals-grand"><span>Grand total @Currency</span><span class="sf-num">@Fmt.Money(Totals.GrandTotal)</span></div>
+    @if (IsPreview)
+    {
+        <div class="sf-caption sf-text-secondary mt-1">Preview — saved totals come from the server.</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public DocumentTotals Totals { get; set; }
+    [Parameter] public string? Currency { get; set; }
+    [Parameter] public bool IsPreview { get; set; }
+}

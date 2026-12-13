@@ -1,0 +1,98 @@
+@inject ILogger<ConfirmDialog> Logger
+@*
+  Every post, approve, reject, cancel, close and reverse opens this dialog (UI page pattern 4/5): it states the
+  effect in plain words, asks for a reason when required, creates ONE Idempotency-Key when opened (kept on retry)
+  and disables its button while the request runs. Use ConfirmDialog.ShowAsync(...).
+*@
+<MudDialog>
+    <TitleContent>
+        <MudText Typo="Typo.h6">@Title</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body1" Class="mb-4 sf-preline">@Message</MudText>
+        @if (RequireReason)
+        {
+            <MudTextField T="string" @bind-Value="_reason" Label="@ReasonLabel" Variant="Variant.Outlined" Lines="3"
+                          MaxLength="500" Counter="500" Required="true" RequiredError="A reason is required."
+                          Immediate="true" Disabled="_sending" AutoFocus="true" />
+        }
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-4"><span class="sf-preline">@ErrorMessages.For(_error)</span></MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Cancel" Disabled="_sending">Back</MudButton>
+        <MudButton Variant="Variant.Filled" DropShadow="false" Color="@(Destructive ? Color.Error : Color.Primary)"
+                   Disabled="@(_sending || (RequireReason && string.IsNullOrWhiteSpace(_reason)))" OnClick="ConfirmAsync">
+            @if (_sending)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+            }
+            @ConfirmText
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter] public string Title { get; set; } = "Confirm";
+    /// <summary>The effect in plain words, e.g. "This adds 10 PCS of SKU-1001 to Main Warehouse."</summary>
+    [Parameter] public string Message { get; set; } = "";
+    [Parameter] public string ConfirmText { get; set; } = "Confirm";
+    [Parameter] public bool Destructive { get; set; }
+    [Parameter] public bool RequireReason { get; set; }
+    [Parameter] public string ReasonLabel { get; set; } = "Reason";
+    /// <summary>The action to run; receives the reason and the dialog's Idempotency-Key. Exceptions are shown in the dialog.</summary>
+    [Parameter] public Func<ConfirmContext, Task>? OnConfirm { get; set; }
+
+    /// <summary>Created once when the dialog opens and reused on every retry (double-submission protection).</summary>
+    public Guid IdempotencyKey { get; } = Guid.NewGuid();
+
+    private string? _reason;
+    private bool _sending;
+    private Exception? _error;
+
+    private async Task ConfirmAsync()
+    {
+        _sending = true;
+        _error = null;
+        var context = new ConfirmContext(_reason?.Trim(), IdempotencyKey);
+        try
+        {
+            if (OnConfirm is not null) await OnConfirm(context);
+            Dialog.Close(DialogResult.Ok(context));
+        }
+        catch (Exception ex)
+        {
+            if (!ErrorMessages.IsExpected(ex)) Logger.LogError(ex, "Confirmed action failed");
+            _error = ex;
+        }
+        finally
+        {
+            _sending = false;
+        }
+    }
+
+    private void Cancel() => Dialog.Cancel();
+
+    /// <summary>Opens the dialog; returns the context when confirmed (and OnConfirm succeeded), null when cancelled.</summary>
+    public static async Task<ConfirmContext?> ShowAsync(IDialogService dialogs, ConfirmOptions options)
+    {
+        var parameters = new DialogParameters<ConfirmDialog>
+        {
+            { d => d.Title, options.Title },
+            { d => d.Message, options.Message },
+            { d => d.ConfirmText, options.ConfirmText },
+            { d => d.Destructive, options.Destructive },
+            { d => d.RequireReason, options.RequireReason },
+            { d => d.ReasonLabel, options.ReasonLabel },
+            { d => d.OnConfirm, options.OnConfirm },
+        };
+        var reference = await dialogs.ShowAsync<ConfirmDialog>(options.Title, parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseOnEscapeKey = true, BackdropClick = false });
+        var result = await reference.Result;
+        return result is { Canceled: false, Data: ConfirmContext ctx } ? ctx : null;
+    }
+}

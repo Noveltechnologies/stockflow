@@ -1,0 +1,41 @@
+@using StockFlow.Application.Lookups
+@inject IProductLookupService Products
+@* Active products by SKU, name or barcode; shows unit and, when a warehouse is set, on hand and available. *@
+<MudAutocomplete T="ProductLookupDto" Value="Value" ValueChanged="OnChanged" SearchFunc="SearchAsync"
+                 ToStringFunc="@(p => p is null ? null : $"{p.Sku} · {p.Name}")" Label="@Label" Placeholder="SKU, name or barcode"
+                 Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="250" MaxItems="20" Disabled="Disabled"
+                 Required="Required" ResetValueOnEmptyText="true" CoerceText="true" Strict="true" aria-label="@(Label ?? "Product")">
+    <ItemTemplate Context="p">
+        <div class="sf-picker-item">
+            <div><strong>@p.Sku</strong> · @p.Name</div>
+            <div class="sf-caption sf-text-secondary">
+                @p.UnitCode
+                @if (p.OnHand is not null)
+                {
+                    <span> · On hand @Fmt.Qty(p.OnHand) · Available @Fmt.Qty(p.Available)</span>
+                }
+            </div>
+        </div>
+    </ItemTemplate>
+    <NoItemsTemplate><div class="pa-2 sf-text-secondary">No active products match</div></NoItemsTemplate>
+</MudAutocomplete>
+
+@code {
+    [Parameter] public ProductLookupDto? Value { get; set; }
+    [Parameter] public EventCallback<ProductLookupDto?> ValueChanged { get; set; }
+    /// <summary>When set, items show on hand and available at this warehouse (if in the user's scope).</summary>
+    [Parameter] public int? WarehouseId { get; set; }
+    /// <summary>Products to leave out (e.g. already on the document).</summary>
+    [Parameter] public IReadOnlyCollection<int>? Exclude { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+
+    private async Task<IEnumerable<ProductLookupDto>> SearchAsync(string? text, CancellationToken cancellationToken)
+    {
+        var items = await Products.SearchAsync(text, WarehouseId, 20, cancellationToken);
+        return Exclude is { Count: > 0 } ? items.Where(i => !Exclude.Contains(i.ProductId) || i.ProductId == Value?.ProductId) : items;
+    }
+
+    private Task OnChanged(ProductLookupDto? value) => ValueChanged.InvokeAsync(value);
+}

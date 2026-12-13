@@ -1,0 +1,144 @@
+@using StockFlow.Application.Lookups
+@using StockFlow.Domain.Calculations
+@*
+  Document lines: product, quantity, unit price, discount %, tax % and a live line-total preview (TotalsCalculator).
+  Enter adds a row, duplicate products are blocked, rows can be removed. Set ShowPrices="false" for transfers and
+  adjustments. Do not place inside a native <form> (Enter would submit it); use MudForm.
+*@
+<div class="sf-lines" @onkeydown="OnKeyDown">
+    <table class="sf-lines-table">
+        <thead>
+            <tr>
+                <th class="sf-col-product">Product</th>
+                <th class="sf-num">Quantity</th>
+                @if (ShowAvailable)
+                {
+                    <th class="sf-num">Available</th>
+                }
+                @if (ShowPrices)
+                {
+                    <th class="sf-num">Unit price</th>
+                    <th class="sf-num">Disc %</th>
+                    <th class="sf-num">Tax %</th>
+                    <th class="sf-num">Line total</th>
+                }
+                <th aria-label="Actions"></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var line in Items)
+            {
+                <tr @key="line">
+                    <td class="sf-col-product">
+                        <ProductPicker Value="line.Product" ValueChanged="@(p => SetProduct(line, p))" WarehouseId="WarehouseId"
+                                       Exclude="@UsedProductIds(line)" Disabled="Disabled" />
+                        @if (line.Error is not null)
+                        {
+                            <div class="sf-field-error">@line.Error</div>
+                        }
+                    </td>
+                    <td class="sf-num">
+                        <QuantityInput Value="line.Quantity" ValueChanged="@(v => { line.Quantity = v; Changed(); })"
+                                       AllowDecimal="@(line.Product?.AllowsDecimal ?? true)" Unit="@line.Product?.UnitCode" Disabled="Disabled" />
+                    </td>
+                    @if (ShowAvailable)
+                    {
+                        <td class="sf-num">@Fmt.Qty(line.Product?.Available)</td>
+                    }
+                    @if (ShowPrices)
+                    {
+                        <td class="sf-num"><MoneyInput Value="line.UnitPrice" ValueChanged="@(v => { line.UnitPrice = v; Changed(); })" Disabled="Disabled" /></td>
+                        <td class="sf-num sf-col-percent">
+                            <MudNumericField T="decimal" Value="line.DiscountPercent" ValueChanged="@(v => { line.DiscountPercent = v; Changed(); })"
+                                             Min="0m" Max="100m" HideSpinButtons="true" Format="0.##" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                             Disabled="Disabled" aria-label="Discount percent" />
+                        </td>
+                        <td class="sf-num sf-col-percent">
+                            <MudNumericField T="decimal" Value="line.TaxRatePercent" ValueChanged="@(v => { line.TaxRatePercent = v; Changed(); })"
+                                             Min="0m" Max="100m" HideSpinButtons="true" Format="0.##" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                             Disabled="Disabled" aria-label="Tax percent" />
+                        </td>
+                        <td class="sf-num sf-line-total">@Fmt.Money(line.Preview.LineTotal)</td>
+                    }
+                    <td>
+                        <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Disabled="Disabled"
+                                       OnClick="@(() => Remove(line))" aria-label="Remove line" />
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    @if (!Disabled)
+    {
+        <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Add" OnClick="AddRow" Class="mt-2">Add line</MudButton>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public List<LineItemModel> Items { get; set; } = [];
+    /// <summary>Raised after any change (add, remove, edit).</summary>
+    [Parameter] public EventCallback OnChanged { get; set; }
+    /// <summary>Warehouse for on hand/available in the picker and the Available column.</summary>
+    [Parameter] public int? WarehouseId { get; set; }
+    [Parameter] public bool ShowAvailable { get; set; }
+    [Parameter] public bool ShowPrices { get; set; } = true;
+    /// <summary>Prefill the unit price from the product's default purchase or sales price.</summary>
+    [Parameter] public LinePriceSource PriceSource { get; set; } = LinePriceSource.None;
+    /// <summary>Tax % for new lines (Settings default tax rate).</summary>
+    [Parameter] public decimal DefaultTaxRatePercent { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (Items.Count == 0 && !Disabled) Items.Add(NewLine());
+    }
+
+    private IReadOnlyCollection<int> UsedProductIds(LineItemModel except) =>
+        Items.Where(l => l != except && l.Product is not null).Select(l => l.Product!.ProductId).ToHashSet();
+
+    private void SetProduct(LineItemModel line, ProductLookupDto? product)
+    {
+        line.Error = null;
+        if (product is not null && Items.Any(l => l != line && l.Product?.ProductId == product.ProductId))
+        {
+            line.Error = $"{product.Sku} is already on this document.";
+            return;
+        }
+        line.Product = product;
+        if (product is not null && line.UnitPrice is null)
+            line.UnitPrice = PriceSource switch
+            {
+                LinePriceSource.Purchase => product.DefaultPurchasePrice,
+                LinePriceSource.Sales => product.DefaultSalesPrice,
+                _ => null,
+            };
+        Changed();
+    }
+
+    private LineItemModel NewLine() => new() { TaxRatePercent = DefaultTaxRatePercent };
+
+    private void AddRow()
+    {
+        if (Items.Count > 0 && Items[^1].IsEmpty) return;
+        Items.Add(NewLine());
+        Changed();
+    }
+
+    private void Remove(LineItemModel line)
+    {
+        Items.Remove(line);
+        if (Items.Count == 0) Items.Add(NewLine());
+        Changed();
+    }
+
+    private void OnKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !Disabled) AddRow();
+    }
+
+    private void Changed() => OnChanged.InvokeAsync();
+
+    /// <summary>Header totals preview from the current lines.</summary>
+    public static DocumentTotals PreviewTotals(IEnumerable<LineItemModel> lines) =>
+        TotalsCalculator.Totals(lines.Where(l => !l.IsEmpty).Select(l => l.Preview));
+}

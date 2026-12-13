@@ -1,0 +1,10 @@
+<div class="sf-key-fact">
+    <div class="sf-caption sf-text-secondary">@Label</div>
+    <div class="sf-key-fact-value">@(ChildContent ?? (RenderFragment)(b => b.AddContent(0, Value)))</div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public string? Value { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+}

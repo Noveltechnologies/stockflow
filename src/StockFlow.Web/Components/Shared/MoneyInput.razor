@@ -1,0 +1,20 @@
+@* Prices and unit costs: 4 decimals, shown with the company currency, no negatives. *@
+<MudNumericField T="decimal?" Value="Value" ValueChanged="OnChanged" Label="@Label" Variant="Variant.Outlined" Margin="Margin.Dense"
+                 Min="0m" HideSpinButtons="true" Format="0.00##" Culture="Fmt.Culture" Disabled="Disabled" Required="Required"
+                 Validation="@(new Func<decimal?, string?>(Validate))" Class="sf-num-input"
+                 Adornment="@(Currency is null ? Adornment.None : Adornment.Start)" AdornmentText="@Currency"
+                 aria-label="@(Label ?? "Price")" />
+
+@code {
+    [Parameter] public decimal? Value { get; set; }
+    [Parameter] public EventCallback<decimal?> ValueChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Currency { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+
+    private Task OnChanged(decimal? value) => ValueChanged.InvokeAsync(value);
+
+    private static string? Validate(decimal? value) =>
+        value is null ? null : value < 0 ? "No negative amounts." : decimal.Round(value.Value, 4) != value.Value ? "At most 4 decimals." : null;
+}

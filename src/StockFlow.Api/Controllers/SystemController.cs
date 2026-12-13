@@ -1,21 +1,23 @@
 using System.Reflection;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using StockFlow.Application.Common;
 
 namespace StockFlow.Api.Controllers;
 
-[ApiController]
-[Route("api/v1/system")]
-public sealed class SystemController(IWebHostEnvironment env, TimeProvider clock) : ControllerBase
+[Route(RoutePrefix + "system")]
+public sealed class SystemController(IWebHostEnvironment env, TimeProvider clock) : ApiControllerBase
 {
     public sealed record SystemInfo(string Application, string Version, string Environment, DateTime ServerTimeUtc);
 
-    /// <summary>Basic application info. Used by the web front end to verify API connectivity.</summary>
+    /// <summary>Basic application info (anonymous).</summary>
     [HttpGet("info")]
-    public ActionResult<ApiResponse<SystemInfo>> Info()
+    [AllowAnonymous]
+    [ProducesResponseType<ApiResponse<SystemInfo>>(StatusCodes.Status200OK)]
+    public IActionResult Info()
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.0.0";
-        return Ok(ApiResponse<SystemInfo>.Ok(
-            new SystemInfo("StockFlow", version, env.EnvironmentName, clock.GetUtcNow().UtcDateTime)));
+        return OkEnvelope(new SystemInfo("StockFlow", version, env.EnvironmentName, clock.GetUtcNow().UtcDateTime));
     }
 }

@@ -1,0 +1,91 @@
+@implements IDisposable
+@inject NavigationManager Navigation
+@*
+  Search box, filter chips/controls (ChildContent), optional date range and Clear all. State lives in the URL
+  query string (UI-R7): "search", "from", "to" (yyyy-MM-dd) plus any ExtraKeys your page owns. Changing a filter
+  resets "page". Pages read the values with [SupplyParameterFromQuery] and reload when they change.
+*@
+<div class="sf-filter-bar">
+    <MudTextField T="string" Value="_search" ValueChanged="OnSearchChanged" Placeholder="@SearchPlaceholder"
+                  Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" IconSize="Size.Small"
+                  Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="300" Immediate="true" Clearable="true"
+                  Class="sf-filter-search" aria-label="Search" />
+    @ChildContent
+    @if (ShowDateRange)
+    {
+        <MudDateRangePicker DateRange="_range" DateRangeChanged="OnRangeChanged" Label="Date range" Variant="Variant.Outlined"
+                            Margin="Margin.Dense" DateFormat="d MMM yyyy" Culture="Fmt.Culture" Clearable="true" Class="sf-filter-dates" />
+    }
+    @if (HasAny)
+    {
+        <MudButton Variant="Variant.Text" Color="Color.Primary" OnClick="ClearAll">Clear all</MudButton>
+    }
+</div>
+
+@code {
+    public const string SearchKey = "search";
+    public const string FromKey = "from";
+    public const string ToKey = "to";
+    public const string PageKey = "page";
+
+    [Parameter] public string SearchPlaceholder { get; set; } = "Search";
+    [Parameter] public bool ShowDateRange { get; set; }
+    /// <summary>Filter controls / chips placed between the search box and Clear all.</summary>
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    /// <summary>Other query keys this page uses for filters (status, warehouseId, ...): cleared by Clear all.</summary>
+    [Parameter] public IReadOnlyList<string> ExtraKeys { get; set; } = [];
+
+    private string? _search;
+    private DateRange? _range;
+
+    private bool HasAny => !string.IsNullOrWhiteSpace(_search) || _range?.Start is not null || _range?.End is not null
+                           || ExtraKeys.Any(k => !string.IsNullOrEmpty(UrlState.Get(Navigation, k)));
+
+    protected override void OnInitialized()
+    {
+        ReadFromUrl();
+        Navigation.LocationChanged += OnLocationChanged;
+    }
+
+    private void ReadFromUrl()
+    {
+        _search = UrlState.Get(Navigation, SearchKey);
+        var from = UrlState.GetDate(Navigation, FromKey);
+        var to = UrlState.GetDate(Navigation, ToKey);
+        _range = from is null && to is null ? null : new DateRange(from?.ToDateTime(TimeOnly.MinValue), to?.ToDateTime(TimeOnly.MinValue));
+    }
+
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        ReadFromUrl();
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnSearchChanged(string? value)
+    {
+        _search = value;
+        UrlState.Set(Navigation, new Dictionary<string, object?> { [SearchKey] = value, [PageKey] = null });
+    }
+
+    private void OnRangeChanged(DateRange? range)
+    {
+        _range = range;
+        UrlState.Set(Navigation, new Dictionary<string, object?>
+        {
+            [FromKey] = range?.Start is { } s ? DateOnly.FromDateTime(s) : null,
+            [ToKey] = range?.End is { } e ? DateOnly.FromDateTime(e) : null,
+            [PageKey] = null,
+        });
+    }
+
+    private void ClearAll()
+    {
+        _search = null;
+        _range = null;
+        var values = new Dictionary<string, object?> { [SearchKey] = null, [FromKey] = null, [ToKey] = null, [PageKey] = null };
+        foreach (var k in ExtraKeys) values[k] = null;
+        UrlState.Set(Navigation, values);
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
+}

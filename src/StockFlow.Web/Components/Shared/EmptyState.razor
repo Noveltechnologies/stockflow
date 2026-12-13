@@ -1,0 +1,20 @@
+@* Empty page state: a sentence on what belongs here and the New button, if permitted. *@
+<div class="sf-empty-state" role="status">
+    <MudIcon Icon="@Icon" Class="sf-empty-icon" />
+    @if (Title is not null)
+    {
+        <div class="sf-empty-title">@Title</div>
+    }
+    <div class="sf-text-secondary">@Message</div>
+    @if (Action is not null)
+    {
+        <div class="mt-4">@Action</div>
+    }
+</div>
+
+@code {
+    [Parameter] public string? Title { get; set; }
+    [Parameter, EditorRequired] public string Message { get; set; } = "";
+    [Parameter] public RenderFragment? Action { get; set; }
+    [Parameter] public string Icon { get; set; } = Icons.Material.Outlined.Inbox;
+}

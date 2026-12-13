@@ -1,0 +1,63 @@
+@using StockFlow.Application.Auditing
+@inject IAuditQueryService Audit
+@inject IBusinessClock Clock
+@* Document events from the audit log: who, what, when (business time zone). Check access to the record before showing it. *@
+@if (_error is not null)
+{
+    <ErrorBanner Error="_error" OnRetry="LoadAsync" />
+}
+else if (_entries is null)
+{
+    <MudSkeleton Height="24px" /><MudSkeleton Height="24px" /><MudSkeleton Height="24px" />
+}
+else if (_entries.Count == 0)
+{
+    <EmptyState Message="No history yet." Icon="@Icons.Material.Outlined.History" />
+}
+else
+{
+    <ol class="sf-timeline">
+        @foreach (var e in _entries.Reverse())
+        {
+            <li class="sf-timeline-item">
+                <div class="sf-timeline-dot" aria-hidden="true"></div>
+                <div>
+                    <div><strong>@e.Summary</strong></div>
+                    <div class="sf-caption sf-text-secondary">@e.UserName · @Fmt.DateTime(e.OccurredAt, Clock)</div>
+                </div>
+            </li>
+        }
+    </ol>
+}
+
+@code {
+    [Parameter, EditorRequired] public string EntityType { get; set; } = "";
+    [Parameter, EditorRequired] public string EntityId { get; set; } = "";
+
+    private IReadOnlyList<AuditEntryDto>? _entries;
+    private Exception? _error;
+    private string? _loadedKey;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        var key = $"{EntityType}/{EntityId}";
+        if (key == _loadedKey) return;
+        _loadedKey = key;
+        await LoadAsync();
+    }
+
+    /// <summary>Reloads the history (call after an action on the document).</summary>
+    public async Task LoadAsync()
+    {
+        _error = null;
+        try
+        {
+            _entries = await Audit.GetEntityHistoryAsync(EntityType, EntityId);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+        StateHasChanged();
+    }
+}

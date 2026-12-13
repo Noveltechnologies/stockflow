@@ -1,0 +1,32 @@
+@* Buttons from the document's allowedActions (UI-R3): one primary, others secondary, destructive in red. Pages never test status. *@
+<div class="sf-action-bar" role="toolbar">
+    @foreach (var def in Visible)
+    {
+        var isPrimary = def == _primary;
+        <MudButton Variant="@(isPrimary ? Variant.Filled : Variant.Outlined)"
+                   Color="@(def.Destructive ? Color.Error : Color.Primary)"
+                   DropShadow="false" Disabled="Disabled" OnClick="@(() => OnAction.InvokeAsync(def.Name))">@def.Label</MudButton>
+    }
+</div>
+
+@code {
+    /// <summary>Server-computed allowedActions of the document.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Allowed { get; set; } = [];
+    /// <summary>Order, labels and kinds; defaults to <see cref="ActionDefinition.Defaults"/>.</summary>
+    [Parameter] public IReadOnlyList<ActionDefinition>? Definitions { get; set; }
+    /// <summary>Which action is primary when allowed (first allowed non-destructive one otherwise).</summary>
+    [Parameter] public string? Primary { get; set; }
+    [Parameter] public EventCallback<string> OnAction { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+
+    private ActionDefinition? _primary;
+
+    private IReadOnlyList<ActionDefinition> Visible =>
+        (Definitions ?? ActionDefinition.Defaults).Where(d => Allowed.Contains(d.Name)).ToList();
+
+    protected override void OnParametersSet()
+    {
+        var visible = Visible;
+        _primary = visible.FirstOrDefault(d => d.Name == Primary) ?? visible.FirstOrDefault(d => !d.Destructive && d.Name != "edit");
+    }
+}

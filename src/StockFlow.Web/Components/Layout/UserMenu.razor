@@ -1,0 +1,38 @@
+@inject ICurrentUser CurrentUser
+
+<MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" aria-label="User menu">
+    <ActivatorContent>
+        <button type="button" class="sf-user-button">
+            <span class="sf-avatar" aria-hidden="true">@Initials</span>
+            <span class="sf-user-name">@CurrentUser.FullName</span>
+            <MudIcon Icon="@Icons.Material.Outlined.ExpandMore" Size="Size.Small" />
+        </button>
+    </ActivatorContent>
+    <ChildContent>
+        <div class="sf-user-info">
+            <div class="sf-user-info-name">@CurrentUser.FullName</div>
+            <div class="sf-text-secondary sf-caption">@CurrentUser.UserName</div>
+            <div class="sf-text-secondary sf-caption">@string.Join(", ", CurrentUser.Roles)</div>
+        </div>
+        <MudDivider />
+        <MudMenuItem Href="/account" Icon="@Icons.Material.Outlined.Person">My account</MudMenuItem>
+        <form action="sign-out" method="post" class="sf-signout-form">
+            <AntiforgeryToken />
+            <button type="submit" class="sf-menu-button">
+                <MudIcon Icon="@Icons.Material.Outlined.Logout" Size="Size.Small" />
+                <span>Sign out</span>
+            </button>
+        </form>
+    </ChildContent>
+</MudMenu>
+
+@code {
+    private string Initials
+    {
+        get
+        {
+            var parts = (CurrentUser.FullName ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            return string.Concat(parts.Take(2).Select(p => char.ToUpperInvariant(p[0])));
+        }
+    }
+}

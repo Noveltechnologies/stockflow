@@ -34,6 +34,16 @@ The master doc marks these as "pending business-rule confirmation".
 
 ## Phase log
 
+### A1 — Backbone (branch feature/A1-backbone)
+
+- Single host (D1/C1): Web runs UI + /api/v1; Api is a class library; old API host and HTTP client removed.
+- Domain model for all 30 tables with workflows, calculators; Identity (Guid keys) with RolePermission / UserWarehouseAccess.
+- Migrations: IdentitySchema, DomainSchema, SeedReferenceData, DatabaseProtections, ReadCommittedSnapshot (InitialBaseline replaced).
+- Cross-cutting services (audit, numbering, idempotency, clock, settings, scope, paging, allowedActions), error model, rate limiting, security headers.
+- MudBlazor shell, sign-in, shared components; CI workflow, Dockerfile, ADRs 0001–0013, feature module guide.
+- Business-rule questions BR-1..BR-9 above are answered by decisions D1–D12 (docs/adr).
+
+
 ### Phase 1 — Environment and solution setup (done)
 
 - Installed .NET SDK 10.0.405; SQL Server 2022 via `docker-compose.yml` (port 14333, data volume).

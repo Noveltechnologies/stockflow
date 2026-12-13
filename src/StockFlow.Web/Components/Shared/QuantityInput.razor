@@ -1,0 +1,31 @@
+@* Quantity (BR-GEN-07): up to 4 decimals, whole numbers only when the unit disallows decimals, no negatives. *@
+<MudNumericField T="decimal?" Value="Value" ValueChanged="OnChanged" Label="@Label" Variant="Variant.Outlined" Margin="Margin.Dense"
+                 Min="0m" HideSpinButtons="true" Format="@(AllowDecimal ? "0.####" : "0")" Culture="Fmt.Culture"
+                 Validation="@(new Func<decimal?, string?>(Validate))" Disabled="Disabled" Required="Required"
+                 Class="sf-num-input" Adornment="@(Unit is null ? Adornment.None : Adornment.End)" AdornmentText="@Unit"
+                 aria-label="@(Label ?? "Quantity")" />
+
+@code {
+    [Parameter] public decimal? Value { get; set; }
+    [Parameter] public EventCallback<decimal?> ValueChanged { get; set; }
+    [Parameter] public bool AllowDecimal { get; set; } = true;
+    [Parameter] public bool AllowZero { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public string? Unit { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+
+    private Task OnChanged(decimal? value) => ValueChanged.InvokeAsync(value);
+
+    public string? Validate(decimal? value) => ValidateQuantity(value, AllowDecimal, AllowZero);
+
+    public static string? ValidateQuantity(decimal? value, bool allowDecimal, bool allowZero = false)
+    {
+        if (value is null) return null;
+        if (value < 0) return "No negative quantities.";
+        if (value == 0 && !allowZero) return "Must be greater than 0.";
+        if (decimal.Round(value.Value, 4) != value.Value) return "At most 4 decimals.";
+        if (!allowDecimal && decimal.Truncate(value.Value) != value.Value) return "Whole numbers only for this unit.";
+        return null;
+    }
+}

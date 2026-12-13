@@ -1,23 +1,47 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
+@inject ISettingsServiceAccessor Settings
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
+<MudThemeProvider Theme="ThemeTokens.Theme" />
+<MudPopoverProvider />
+<MudDialogProvider CloseOnEscapeKey="true" BackdropClick="false" />
+<MudSnackbarProvider />
 
-    <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
-        </div>
+<MudLayout>
+    <MudAppBar Elevation="0" Fixed="true" Class="sf-topbar">
+        <MudIconButton Icon="@Icons.Material.Outlined.Menu" Color="Color.Inherit" Edge="Edge.Start" Size="Size.Small"
+                       OnClick="ToggleNav" aria-label="Toggle navigation" />
+        <a href="/" class="sf-brand" aria-label="StockFlow home">
+            <span class="sf-logo" aria-hidden="true">S</span>
+            <span class="sf-brand-name">@_companyName</span>
+        </a>
+        <AuthorizeView>
+            <Authorized>
+                <GlobalSearch />
+                <MudSpacer />
+                <UserMenu />
+            </Authorized>
+            <NotAuthorized>
+                <MudSpacer />
+            </NotAuthorized>
+        </AuthorizeView>
+    </MudAppBar>
 
-        <article class="content px-4">
+    <MudDrawer @bind-Open="_navOpen" Variant="DrawerVariant.Mini" ClipMode="DrawerClipMode.Always" Elevation="0" Class="sf-nav">
+        <NavMenu Collapsed="!_navOpen" />
+    </MudDrawer>
+
+    <MudMainContent Class="sf-main">
+        <div class="sf-content">
             @Body
-        </article>
-    </main>
-</div>
+        </div>
+    </MudMainContent>
+</MudLayout>
 
-<div id="blazor-error-ui" data-nosnippet>
-    An unhandled error has occurred.
-    <a href="." class="reload">Reload</a>
-    <span class="dismiss">🗙</span>
-</div>
+@code {
+    private bool _navOpen = true;
+    private string _companyName = "StockFlow";
+
+    protected override async Task OnInitializedAsync() => _companyName = await Settings.GetCompanyNameAsync();
+
+    private void ToggleNav() => _navOpen = !_navOpen;
+}

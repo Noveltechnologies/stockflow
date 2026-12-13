@@ -1,0 +1,28 @@
+@using StockFlow.Application.Lookups
+@inject IPartnerLookupService Partners
+@* Active suppliers or customers by code or name. *@
+<MudAutocomplete T="PartnerLookupDto" Value="Value" ValueChanged="OnChanged" SearchFunc="SearchAsync"
+                 ToStringFunc="@(p => p is null ? null : $"{p.Name} ({p.Code})")" Label="@(Label ?? (Kind == PartnerKind.Supplier ? "Supplier" : "Customer"))"
+                 Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="250" MaxItems="20" Disabled="Disabled"
+                 Required="Required" ResetValueOnEmptyText="true" CoerceText="true" Strict="true">
+    <ItemTemplate Context="p">
+        <div><strong>@p.Name</strong> <span class="sf-text-secondary">@p.Code</span></div>
+    </ItemTemplate>
+    <NoItemsTemplate><div class="pa-2 sf-text-secondary">No active matches</div></NoItemsTemplate>
+</MudAutocomplete>
+
+@code {
+    [Parameter, EditorRequired] public PartnerKind Kind { get; set; }
+    [Parameter] public PartnerLookupDto? Value { get; set; }
+    [Parameter] public EventCallback<PartnerLookupDto?> ValueChanged { get; set; }
+    [Parameter] public string? Label { get; set; }
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public bool Required { get; set; }
+
+    private async Task<IEnumerable<PartnerLookupDto>> SearchAsync(string? text, CancellationToken cancellationToken) =>
+        Kind == PartnerKind.Supplier
+            ? await Partners.SearchSuppliersAsync(text, 20, cancellationToken)
+            : await Partners.SearchCustomersAsync(text, 20, cancellationToken);
+
+    private Task OnChanged(PartnerLookupDto? value) => ValueChanged.InvokeAsync(value);
+}

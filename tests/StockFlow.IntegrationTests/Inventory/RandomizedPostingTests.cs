@@ -15,7 +15,7 @@ namespace StockFlow.IntegrationTests.Inventory;
 /// every balance equals its ledger sum, reserved equals the open reservations created, and R12 shows no difference.
 /// Count: env STOCKFLOW_AT13_COUNT (default 2,000); seed: STOCKFLOW_AT13_SEED (default random, printed).
 /// </summary>
-[Collection(WebCollection.Name)]
+[Collection(InventoryCollection.Name)]
 public class RandomizedPostingTests(StockFlowWebFactory factory, ITestOutputHelper output)
 {
     private readonly StockTestData _data = new(factory);

@@ -12,7 +12,7 @@ using StockFlow.IntegrationTests.Infrastructure;
 namespace StockFlow.IntegrationTests.Inventory;
 
 /// <summary>Posting engine on real SQL Server: BR-INV, BR-COST and acceptance scenarios AT-01..AT-12 at engine level.</summary>
-[Collection(WebCollection.Name)]
+[Collection(InventoryCollection.Name)]
 public class PostingEngineTests(StockFlowWebFactory factory)
 {
     private readonly StockTestData _data = new(factory);

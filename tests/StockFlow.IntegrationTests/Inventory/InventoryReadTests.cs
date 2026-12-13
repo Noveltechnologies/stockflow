@@ -15,7 +15,7 @@ using StockFlow.IntegrationTests.Infrastructure;
 namespace StockFlow.IntegrationTests.Inventory;
 
 /// <summary>Inventory read side: services and /api/v1 endpoints, permission and warehouse scope (AT-14 style).</summary>
-[Collection(WebCollection.Name)]
+[Collection(InventoryCollection.Name)]
 public class InventoryReadTests(StockFlowWebFactory factory)
 {
     private readonly StockTestData _data = new(factory);

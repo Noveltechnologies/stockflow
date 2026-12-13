@@ -45,9 +45,14 @@ public interface IInventoryQueryService
 
     /// <summary>Users for the movement ledger's user filter.</summary>
     Task<IReadOnlyList<UserRefDto>> ListUsersAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Active categories ("Parent / Child") for the stock filters.</summary>
+    Task<IReadOnlyList<CategoryRefDto>> ListCategoriesAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed record UserRefDto(Guid UserId, string FullName);
+
+public sealed record CategoryRefDto(int CategoryId, string Name);
 
 public sealed class InventoryQueryService(IStockFlowDbContext db, ICurrentUser user, IAuthorizationGuard guard, IBusinessClock clock) : IInventoryQueryService
 {
@@ -401,6 +406,16 @@ public sealed class InventoryQueryService(IStockFlowDbContext db, ICurrentUser u
     {
         guard.Require(Permissions.InventoryView);
         return await db.Users.AsNoTracking().OrderBy(u => u.FullName).Select(u => new UserRefDto(u.Id, u.FullName)).ToListAsync(cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<CategoryRefDto>> ListCategoriesAsync(CancellationToken cancellationToken = default)
+    {
+        guard.Require(Permissions.InventoryView);
+        var rows = await db.Categories.AsNoTracking().Where(c => c.IsActive)
+            .Select(c => new { c.CategoryId, c.Name, Parent = c.ParentCategory != null ? c.ParentCategory.Name : null })
+            .ToListAsync(cancellationToken);
+        return rows.Select(c => new CategoryRefDto(c.CategoryId, c.Parent is null ? c.Name : $"{c.Parent} / {c.Name}"))
+            .OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
     // ------------------------------------------------------------------ shared queries

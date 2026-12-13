@@ -2,7 +2,7 @@
 
 <MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" aria-label="User menu">
     <ActivatorContent>
-        <button type="button" class="sf-user-button">
+        <button type="button" class="sf-user-button" aria-haspopup="menu" @onclick="context.ToggleAsync">
             <span class="sf-avatar" aria-hidden="true">@Initials</span>
             <span class="sf-user-name">@CurrentUser.FullName</span>
             <MudIcon Icon="@Icons.Material.Outlined.ExpandMore" Size="Size.Small" />

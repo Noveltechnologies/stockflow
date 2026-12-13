@@ -125,3 +125,16 @@ is `/acknowledge-variance`).
 12 adjustments and 12 transfers in every status (`MockStockDocsSampleData`), warehouses resolved by code from the
 database, products from the screen designs with fake ids 9101–9110 (they are not in the product table; the real
 service uses real products). The mock approval threshold is fixed at 1000 (the Settings default).
+
+## Real implementation (M4-04..06, M5-01..05)
+
+`StockAdjustmentService` / `StockTransferService` implement the interfaces unchanged, so the mocks no longer register
+(also with `UseMockServices=true`). Form-data endpoints added: `GET /stock-adjustments/form-options`,
+`GET /stock-adjustments/products?warehouseId=&search=&take=`, `POST /stock-adjustments/preview`,
+`GET /stock-transfers/destinations`, `GET /stock-transfers/products?sourceWarehouseId=&search=&take=`. Action bodies:
+`{ rowVersion, reason?, comment? }`; DELETE takes `rowVersion` in the body or as `?rowVersion=` (base64), returns 204.
+Sort aliases `number`, `warehouse`, `source`, `destination` map to the DTO property names.
+"No average cost yet" = `Product.AverageCost` = 0. A counted adjustment whose lines all match on hand at posting
+posts no ledger rows (reversal then only changes the status). The transfer note is rendered by
+`ITransferNoteRenderer` (Application/Transfers) → `Infrastructure/Documents/TransferNotePdf` (QuestPDF Community).
+`OpeningStockImportService.CommitAsync` creates and posts one Opening Stock adjustment per warehouse in one transaction.

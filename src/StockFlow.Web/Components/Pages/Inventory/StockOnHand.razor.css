@@ -1,0 +1,13 @@
+/* S-19 (mockup screen-designs p. 3). Shared tokens from app.css; only module-specific rules here. */
+.sf-subtitle { margin: -16px 0 16px; font-size: 13px; }
+.sf-stock-filters { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.sf-stock-filters ::deep .sf-filter-bar { flex: 1 1 auto; }
+.sf-stock-filters ::deep .sf-category-select { min-width: 180px; }
+::deep .sf-group-toggle { height: 36px; }
+::deep .sf-stock-grid .sf-strong { font-weight: 600; }
+::deep .sf-stock-grid td.sf-low-cell { background: #FDE8D7; color: #9A4A00; font-weight: 600; }
+::deep .sf-low { display: inline-flex; align-items: center; gap: 4px; }
+::deep .sf-stock-footer td, ::deep .sf-stock-grid tfoot td { font-size: 13px; border-top: 1px solid var(--sf-border); }
+::deep .sf-stock-children { width: 100%; border-collapse: collapse; font-size: 13px; }
+::deep .sf-stock-children td { padding: 6px 12px; border-bottom: 1px solid var(--sf-border); cursor: pointer; }
+::deep .sf-stock-children tr:hover td { background: var(--sf-bg); }

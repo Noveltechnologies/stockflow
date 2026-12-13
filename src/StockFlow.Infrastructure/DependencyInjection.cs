@@ -72,6 +72,7 @@ public static class DependencyInjection
         services.Configure<SmtpOptions>(configuration.GetSection(SmtpOptions.Section));
         services.AddScoped<IEmailSender, SmtpEmailSender>();
         services.AddSingleton<ILogoStorage, FileSystemLogoStorage>();
+        services.AddSingleton<StockFlow.Application.Transfers.ITransferNoteRenderer, StockFlow.Infrastructure.Documents.TransferNotePdf>(); // transfer note PDF (QuestPDF)
         services.AddHostedService<LowStockDigestWorker>();
         services.AddScoped<DemoDataSeeder>();
 

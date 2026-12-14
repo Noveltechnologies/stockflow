@@ -8,13 +8,11 @@ using StockFlow.Application.Identity;
 using StockFlow.Application.Transfers.Contracts;
 using StockFlow.Domain.Enums;
 using StockFlow.IntegrationTests.Infrastructure;
-using StockFlow.Web.Mocks.StockDocs;
 
 namespace StockFlow.IntegrationTests.StockDocs;
 
 /// <summary>
-/// Smoke test for the adjustment and transfer screens (S-23..S-28) on the REAL services (the in-memory mocks step
-/// aside once real implementations are registered, even with StockFlow:UseMockServices=true): each route renders
+/// Smoke test for the adjustment and transfer screens (S-23..S-28) on the real services: each route renders
 /// (prerendered HTML; grids load after the circuit starts, so list routes are checked by their tabs) for a permitted
 /// user and is refused for a user without the page permission. Documents are seeded through the services.
 /// </summary>
@@ -88,21 +86,11 @@ public class StockDocsPageSmokeTests(StockFlowWebFactory factory)
     }
 
     [Fact]
-    public void Real_services_are_registered_and_the_mocks_step_aside()
+    public async Task Real_services_are_registered()
     {
-        // The factory runs with StockFlow:UseMockServices=true; the stockdocs mocks must not be registered.
-        using var scope = factory.Services.CreateScope();
-        Assert.Null(scope.ServiceProvider.GetService<MockStockDocsStore>());
-        Assert.Null(scope.ServiceProvider.GetService<MockStockAdjustmentService>());
-        Assert.Null(scope.ServiceProvider.GetService<MockStockTransferService>());
-
-        var services = new ServiceCollection();
-        services.AddScoped<IStockAdjustmentService, StockFlow.Application.Adjustments.StockAdjustmentService>();
-        services.AddScoped<IStockTransferService, StockFlow.Application.Transfers.StockTransferService>();
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [StockDocsMockRegistration.SettingKey] = "true" }).Build();
-        services.AddStockDocsMocksIfMissing(config);
-        Assert.DoesNotContain(services, d => d.ServiceType == typeof(MockStockDocsStore) || d.ServiceType == typeof(MockStockAdjustmentService));
+        await using var scope = await factory.ScopeForAsync(Users.Admin);
+        Assert.IsType<StockFlow.Application.Adjustments.StockAdjustmentService>(scope.ServiceProvider.GetRequiredService<IStockAdjustmentService>());
+        Assert.IsType<StockFlow.Application.Transfers.StockTransferService>(scope.ServiceProvider.GetRequiredService<IStockTransferService>());
     }
 
     [Theory]

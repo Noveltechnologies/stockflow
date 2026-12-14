@@ -3,8 +3,8 @@
 The purchasing and sales screens (S-29 to S-38) call four application-service interfaces. Their DTOs are the
 `/api/v1` DTOs field for field, so the API controllers and the Blazor pages share one contract. The real implementations
 (`PurchaseOrderService`, `GoodsReceiptService` in `Application/Purchasing`; `SalesOrderService`,
-`SalesDispatchService` in `Application/Sales`) are registered by convention, so the in-memory mocks in
-`src/StockFlow.Web/Mocks/` no longer load (see the last section).
+`SalesDispatchService` in `Application/Sales`) are registered by convention. (The in-memory UI-R1 mocks were removed in the final
+integration pass; demo documents now come from the Development demo seeder, see README.)
 
 | Interface | File | API base |
 |---|---|---|
@@ -176,28 +176,3 @@ Notes:
   user has Reversals.Post or Settings.Manage (Inventory Manager or admin).
 - **Post**: reduces on hand and reserved, then recalculates the SO status.
 - **Reverse**: restores both and reopens the SO for dispatch.
-
-## Mocks (sample data)
-
-**Status:** all four interfaces have real implementations, so `AddOrderMocksIfMissing` registers none of the order
-mocks and none of the sample-catalogue lookup decorators (they are only added when at least one order mock is
-added), even with `UseMockServices = true`. The "Sample data" badge disappears. The mock classes stay for the unit
-tests in `tests/StockFlow.UnitTests/Mocks/`. The description below is historical.
-
-- **Location.** `src/StockFlow.Web/Mocks/` holds an `OrdersMockStore` singleton, a seed and one
-  `Mock*Service` per interface.
-- **Seed contents.**
-  - 20 POs (PO-2026-00112 to 00131) and 20 SOs (SO-2026-00225 to 00244) covering every status.
-  - Goods receipts and dispatches covering posted, draft and reversed.
-  - The documents shown in the mockups: PO-2026-00131, PO-2026-00127 and SO-2026-00244.
-- **When the mocks are registered.** `AddMockServicesIfMissing(services, configuration)` is called once from
-  Program.cs. It registers a mock only when `StockFlow:UseMockServices` is true (true in
-  `appsettings.Development.json` and in the integration-test fixture) **and** no implementation of that interface
-  is registered yet.
-- **Lookups.** In mock mode the product and partner lookups fall back to the sample catalogue (SKU-1001, Northline
-  Fasteners, Harbour Logistics, …), but only when the database has no matching data.
-- **Users.** The mocks know the demo users by email. This is how the no-self-approval and creator-only-delete rules
-  work.
-- **Badge.** The shell shows a "Sample data" badge while any mock is active.
-- **Tests.** Unit tests in `tests/StockFlow.UnitTests/Mocks/` pin the transitions. A real implementation should pass
-  the same scenarios.

@@ -30,7 +30,7 @@ public interface IImportService
 }
 
 public sealed class ImportService(
-    IStockFlowDbContext db, IAuthorizationGuard guard, IAuditWriter audit, IBusinessClock clock, IOpeningStockImporter openingStock)
+    IStockFlowDbContext db, IAuthorizationGuard guard, IAuditWriter audit, IOpeningStockImporter openingStock)
     : IImportService
 {
     public const string EntityType = "Import";

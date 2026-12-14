@@ -6,8 +6,7 @@ namespace StockFlow.Application.Adjustments.Contracts;
 /// Stock adjustments (S-23..S-25; BR-ADJ-01..07, 02-workflows "Stock adjustment", 05-api "/stock-adjustments").
 /// Pages and the API call this interface; DTOs are the API DTOs (UI-R1). Every method checks permission
 /// (403 <c>forbidden</c>) and warehouse scope (404 <c>not_found</c>) itself. Error codes per method are listed in
-/// docs/architecture/stockdocs-contracts.md. Until the real implementation lands, StockFlow.Web/Mocks/StockDocs
-/// provides an in-memory one (setting <c>StockFlow:UseMockServices</c>).
+/// docs/architecture/stockdocs-contracts.md.
 /// </summary>
 public interface IStockAdjustmentService
 {

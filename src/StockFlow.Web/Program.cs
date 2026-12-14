@@ -2,13 +2,11 @@ using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using MudBlazor;
 using MudBlazor.Services;
 using StockFlow.Api;
 using StockFlow.Application;
 using StockFlow.Application.Account;
-using StockFlow.Application.Search;
 using StockFlow.Infrastructure;
 using StockFlow.Infrastructure.Persistence;
 using StockFlow.Web.Components;
@@ -32,8 +30,6 @@ builder.Services.AddMudServices(o =>
 });
 
 builder.Services.AddApplication();
-StockFlow.Web.Mocks.MockServiceCollectionExtensions.AddMockServicesIfMissing(builder.Services, builder.Configuration); // UI-R1 mocks, only where no real service
-StockFlow.Web.Mocks.StockDocs.StockDocsMockRegistration.AddStockDocsMocksIfMissing(builder.Services, builder.Configuration); // UI-R1 mocks for adjustments and transfers
 builder.Services.AddInfrastructure(builder.Configuration, secureCookies: !plainHttpAllowed);
 builder.Services.AddStockFlowApi();
 builder.Services.AddOpenApi();
@@ -43,7 +39,6 @@ builder.Services.AddStockFlowRateLimiting(builder.Configuration);
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, ApiAuthorizationResultHandler>();
 builder.Services.AddScoped<Toaster>();
 builder.Services.AddScoped<ISettingsServiceAccessor, SettingsServiceAccessor>();
-builder.Services.TryAddScoped<ISearchService, NoOpSearchService>();
 builder.Services.AddHsts(o =>
 {
     o.MaxAge = TimeSpan.FromDays(365);

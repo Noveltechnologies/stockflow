@@ -7,7 +7,6 @@ using StockFlow.Application.Purchasing.Contracts;
 using StockFlow.Application.Sales;
 using StockFlow.Application.Sales.Contracts;
 using StockFlow.IntegrationTests.Infrastructure;
-using StockFlow.Web.Mocks;
 
 namespace StockFlow.IntegrationTests.Orders;
 
@@ -27,9 +26,8 @@ public class OrderApiTests(StockFlowWebFactory factory)
     private static string B64(byte[] rowVersion) => Convert.ToBase64String(rowVersion);
 
     [Fact]
-    public async Task Real_services_replace_the_mocks_even_with_UseMockServices_on()
+    public async Task Real_order_services_are_registered()
     {
-        Assert.False(factory.Services.GetRequiredService<MockServiceRegistry>().AnyActive);
         await using var scope = await factory.ScopeForAsync(Users.Admin);
         Assert.IsType<PurchaseOrderService>(scope.ServiceProvider.GetRequiredService<IPurchaseOrderService>());
         Assert.IsType<GoodsReceiptService>(scope.ServiceProvider.GetRequiredService<IGoodsReceiptService>());

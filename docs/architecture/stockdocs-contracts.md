@@ -1,7 +1,7 @@
 # Stock adjustment and transfer contracts (UI-first)
 
 The adjustment (S-23..S-25) and transfer (S-26..S-28) screens call two application-service interfaces whose DTOs
-are the API DTOs (UI-R1). Until the real services land, `StockFlow.Web/Mocks/StockDocs` implements them in memory.
+are the API DTOs (UI-R1).
 The backend agent implements these interfaces **unchanged** (`StockAdjustmentService`, `StockTransferService`
 in `src/StockFlow.Application/Adjustments/` and `.../Transfers/`; conventional registration picks them up and the
 mock registration then steps aside automatically).
@@ -117,19 +117,10 @@ is `/acknowledge-variance`).
 | cancel | Draft, Submitted, Approved | Transfers.Create | source in scope |
 | print | Approved, In Transit, Variance Review, Received | Inventory.View | visible (`AddExtra`) |
 
-## Mocks
-
-`StockDocsMockRegistration.AddStockDocsMocksIfMissing(services, configuration)` registers the mocks when
-`StockFlow:UseMockServices` is true and no `IStockAdjustmentService` / `IStockTransferService` is registered yet
-(call it after `AddApplication()`). Pages receive an `OperationProxy` exactly as for real services. Sample data:
-12 adjustments and 12 transfers in every status (`MockStockDocsSampleData`), warehouses resolved by code from the
-database, products from the screen designs with fake ids 9101–9110 (they are not in the product table; the real
-service uses real products). The mock approval threshold is fixed at 1000 (the Settings default).
-
 ## Real implementation (M4-04..06, M5-01..05)
 
-`StockAdjustmentService` / `StockTransferService` implement the interfaces unchanged, so the mocks no longer register
-(also with `UseMockServices=true`). Form-data endpoints added: `GET /stock-adjustments/form-options`,
+`StockAdjustmentService` / `StockTransferService` implement the interfaces unchanged (the in-memory mocks were removed
+in the final integration pass). Form-data endpoints added: `GET /stock-adjustments/form-options`,
 `GET /stock-adjustments/products?warehouseId=&search=&take=`, `POST /stock-adjustments/preview`,
 `GET /stock-transfers/destinations`, `GET /stock-transfers/products?sourceWarehouseId=&search=&take=`. Action bodies:
 `{ rowVersion, reason?, comment? }`; DELETE takes `rowVersion` in the body or as `?rowVersion=` (base64), returns 204.

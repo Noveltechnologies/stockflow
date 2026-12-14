@@ -7,8 +7,7 @@ using StockFlow.IntegrationTests.Orders;
 namespace StockFlow.IntegrationTests;
 
 /// <summary>
-/// Smoke test for the purchasing and sales screens (S-29..S-38) on the real services (the fixture still sets
-/// StockFlow:UseMockServices = true, which must not matter now): each route renders for a permitted demo user and is
+/// Smoke test for the purchasing and sales screens (S-29..S-38) on the real services: each route renders for a permitted demo user and is
 /// refused for a user without the page permission. Route tokens ({poOpen}, {grn}, …) are real documents seeded once
 /// per test database through the services.
 /// </summary>

@@ -7,7 +7,7 @@ namespace StockFlow.Application.Transfers.Contracts;
 /// Stock transfers between warehouses (S-26..S-28; BR-TRF-01..08, 02-workflows "Stock transfer", 05-api
 /// "/stock-transfers"). Pages and the API call this interface; DTOs are the API DTOs (UI-R1). A transfer is visible
 /// when its source or its destination is in the user's scope (Inventory.View). Error codes per method are listed in
-/// docs/architecture/stockdocs-contracts.md. Mock implementation: StockFlow.Web/Mocks/StockDocs.
+/// docs/architecture/stockdocs-contracts.md.
 /// </summary>
 public interface IStockTransferService
 {

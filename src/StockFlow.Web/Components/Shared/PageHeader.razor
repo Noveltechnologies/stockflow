@@ -9,7 +9,7 @@
             <h1 class="sf-title" tabindex="-1">@Title</h1>
             @if (Status is not null || StatusText is not null)
             {
-                <StatusBadge Status="Status" Text="StatusText" />
+                <StatusBadge Status="Status" Text="@StatusText" />
             }
         </div>
         @if (Actions is not null)

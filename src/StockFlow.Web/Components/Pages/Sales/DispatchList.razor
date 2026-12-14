@@ -14,7 +14,7 @@
 <FilterBar SearchPlaceholder="Dispatch, SO number or carrier reference" ShowDateRange="true" ExtraKeys="FilterKeys">
     <PartnerPicker Kind="PartnerKind.Customer" Value="_customer" ValueChanged="OnCustomerChanged" Label="Customer" />
     <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
-    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+    <MudSelect T="string" Value="@Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
                Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:160px">
         @foreach (var s in Enum.GetValues<PostedDocumentStatus>())
         {
@@ -23,7 +23,7 @@
     </MudSelect>
 </FilterBar>
 
-<SfDataGrid @ref="_grid" T="SalesDispatchListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+<SfDataGrid @ref="_grid" T="SalesDispatchListItemDto" Load="LoadAsync" Search="@Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
             OnRowClick="@(r => Navigation.NavigateTo($"/dispatches/{r.SalesDispatchId}"))">
     <Columns>
         <PropertyColumn Property="x => x.DispatchNumber" Title="Dispatch" />

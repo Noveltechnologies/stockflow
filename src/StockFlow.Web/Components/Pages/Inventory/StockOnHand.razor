@@ -37,7 +37,7 @@
         <MudCheckBox T="bool" Value="LowStockOnly" ValueChanged="v => SetFilter(LowStockKey, v ? true : null)" Label="Low stock only" Dense="true" />
         <MudCheckBox T="bool" Value="HideZeroStock" ValueChanged="v => SetFilter(HideZeroKey, v ? null : false)" Label="Hide zero stock" Dense="true" />
     </FilterBar>
-    <MudToggleGroup T="string" Value="Grouping" ValueChanged="v => SetFilter(GroupKey, v == ByProduct ? ByProduct : null)" Size="Size.Small"
+    <MudToggleGroup T="string" Value="@Grouping" ValueChanged="v => SetFilter(GroupKey, v == ByProduct ? ByProduct : null)" Size="Size.Small"
                     Color="Color.Primary" SelectionMode="SelectionMode.SingleSelection" Class="sf-group-toggle" aria-label="Grouping">
         <MudToggleItem Value="@ByWarehouse" Text="By warehouse" />
         <MudToggleItem Value="@ByProduct" Text="By product" />

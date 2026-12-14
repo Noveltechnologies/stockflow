@@ -45,7 +45,7 @@
     <div class="sf-caption sf-text-secondary mb-2">Showing the last @IAuditLogService.DefaultDays days. Choose a date range to see older entries.</div>
 }
 
-<SfDataGrid @ref="_grid" T="AuditLogListItemDto" Load="LoadAsync" Search="_search" HasFilters="HasFilters" OnClearFilters="ClearFilters" OnRowClick="OpenAsync">
+<SfDataGrid @ref="_grid" T="AuditLogListItemDto" Load="LoadAsync" Search="@_search" HasFilters="HasFilters" OnClearFilters="ClearFilters" OnRowClick="OpenAsync">
     <ExportContent>
         <MudMenu Label="Export" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Outlined.Download" Dense="true">
             <MudMenuItem OnClick="() => ExportAsync(ExportFormat.Csv)">CSV</MudMenuItem>

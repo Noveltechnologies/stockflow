@@ -31,7 +31,7 @@
 <FilterBar SearchPlaceholder="SO number or customer reference" ShowDateRange="true" ExtraKeys="FilterKeys">
     <PartnerPicker Kind="PartnerKind.Customer" Value="_customer" ValueChanged="OnCustomerChanged" Label="Customer" />
     <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
-    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+    <MudSelect T="string" Value="@Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
                Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:180px">
         @foreach (var s in Enum.GetValues<SalesOrderStatus>())
         {
@@ -40,7 +40,7 @@
     </MudSelect>
 </FilterBar>
 
-<SfDataGrid @ref="_grid" T="SalesOrderListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+<SfDataGrid @ref="_grid" T="SalesOrderListItemDto" Load="LoadAsync" Search="@Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
             OnRowClick="@(r => Navigation.NavigateTo($"/sales-orders/{r.SalesOrderId}"))">
     <Columns>
         <PropertyColumn Property="x => x.SoNumber" Title="SO number" />

@@ -74,6 +74,20 @@ public class ArchitectureTests
         Assert.Empty(razorOffenders);
     }
 
+    /// <summary>
+    /// String parameters take attribute text literally: <c>Search="_search"</c> passes the text "_search" (this emptied
+    /// every order list once). A grid's Search must be bound with @.
+    /// </summary>
+    [Fact]
+    public void Grid_search_is_bound_not_passed_as_a_literal_identifier()
+    {
+        var offenders = SourceFiles("src/StockFlow.Web/Components", "*.razor")
+            .SelectMany(f => Regex.Matches(File.ReadAllText(f), @"<(SfDataGrid|MdGrid)\b[^>]*?\bSearch=""[A-Za-z_]\w*""")
+                .Select(m => $"{Normalize(f)}: {m.Value[..Math.Min(80, m.Value.Length)]}"))
+            .ToList();
+        Assert.Empty(offenders);
+    }
+
     private static bool IsDbContext(Type type) =>
         typeof(DbContext).IsAssignableFrom(type) || typeof(IStockFlowDbContext).IsAssignableFrom(type);
 

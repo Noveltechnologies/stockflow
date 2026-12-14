@@ -14,7 +14,7 @@
 <FilterBar SearchPlaceholder="GRN, PO number or delivery note" ShowDateRange="true" ExtraKeys="FilterKeys">
     <PartnerPicker Kind="PartnerKind.Supplier" Value="_supplier" ValueChanged="OnSupplierChanged" Label="Supplier" />
     <WarehouseSelect Value="WarehouseId" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["warehouseId"] = v, ["page"] = null }))" AllowAll="true" />
-    <MudSelect T="string" Value="Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
+    <MudSelect T="string" Value="@Status" ValueChanged="@(v => UrlState.Set(Navigation, new Dictionary<string, object?> { ["status"] = v, ["page"] = null }))"
                Label="Status" Variant="Variant.Outlined" Margin="Margin.Dense" Clearable="true" Style="min-width:160px">
         @foreach (var s in Enum.GetValues<PostedDocumentStatus>())
         {
@@ -23,7 +23,7 @@
     </MudSelect>
 </FilterBar>
 
-<SfDataGrid @ref="_grid" T="GoodsReceiptListItemDto" Load="LoadAsync" Search="Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+<SfDataGrid @ref="_grid" T="GoodsReceiptListItemDto" Load="LoadAsync" Search="@Search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
             OnRowClick="@(r => Navigation.NavigateTo($"/goods-receipts/{r.GoodsReceiptId}"))">
     <Columns>
         <PropertyColumn Property="x => x.GrnNumber" Title="Receipt" />

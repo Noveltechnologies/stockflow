@@ -30,7 +30,7 @@
     </MudSelect>
 </FilterBar>
 
-<SfDataGrid @ref="_grid" T="UserListItemDto" Load="LoadAsync" Search="_search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
+<SfDataGrid @ref="_grid" T="UserListItemDto" Load="LoadAsync" Search="@_search" HasFilters="HasFilters" OnClearFilters="ClearFilters"
             OnRowClick="OpenUser">
     <Columns>
         <PropertyColumn Property="u => u.FullName" Title="Full name" />

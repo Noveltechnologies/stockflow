@@ -1,56 +1,27 @@
-# StockFlow Roadmap & Progress
+# StockFlow status
 
-Source: master doc §20 (phases) and §29 (sprints). A phase is done only when its workflows and tests pass
-(Definition of Done, §26), and it is committed to git.
+The original 10-phase plan and its open business-rule questions are closed: the rules were settled in
+[docs/spec](spec) and the ADRs ([docs/adr](adr)). This page tracks the MVP backlog milestones
+(`docs/spec/mvp-backlog.xlsx`, sheet "Milestones"). Detail: [progress/mvp-build.md](progress/mvp-build.md).
 
-| Phase | Deliverable | Status |
+Status as of 14 Dec 2026: **MVP feature-complete (M1–M8); hardening (M9) and production (M10) partly done.**
+
+| Milestone | Built | Not done / notes |
 |---|---|---|
-| 1 | Environment and solution setup (Sprint 1) | **Done** |
-| 2 | Database and architecture foundation — ER diagram, column-level schema | Next |
-| 3 | Authentication and authorization (ASP.NET Core Identity, roles, policies) | Backlog |
-| 4 | Master data — categories, units, products, warehouses, suppliers, customers | Backlog |
-| 5 | Inventory core — balances, ledger, adjustments, transfers | Backlog (needs business-rule answers) |
-| 6 | Purchasing — POs, approval, goods receipts | Backlog (needs business-rule answers) |
-| 7 | Sales — SOs, reservations, dispatches | Backlog (needs business-rule answers) |
-| 8 | Dashboard and reports | Backlog |
-| 9 | Testing and hardening (Playwright UI tests, rate limiting, concurrency tests) | Backlog |
-| 10 | Deployment and documentation (Dockerfiles, Azure, user guide) | Backlog |
+| M1 Foundation and CI | Solution layout (Domain / Application / Infrastructure / Api / Web), one-host Blazor Server + `/api/v1`, SQL Server in Docker, EF Core migrations, CI (build with `-warnaserror`, model-vs-migration check, unit + integration tests on SQL Server), Dockerfile, health checks | — |
+| M2 Identity, audit, settings | ASP.NET Core Identity, 6 roles, permission policies, warehouse scope, password policy, lockout, reset links, MFA (required for System Administrators, SEC-03), session timeouts, audit log with before/after, company settings, logo upload, user and role admin | — |
+| M3 Master data | Categories (2 levels), units, products, warehouses, suppliers, customers with deactivation checks, CSV/Excel export, CSV import with dry run | — |
+| M4 Posting engine | Single posting service for ledger and balances, moving average cost, reservations, negative-stock guard, idempotency keys, adjustments with approval threshold, opening stock (form and import), nightly R12 reconciliation job | — |
+| M5 Transfers (Gate 2) | Draft → Submitted → Approved → In Transit → (Variance Review) → Received, in-transit view, transfer note PDF | Gate 2 sign-off is a business step |
+| M6 Purchasing | Purchase orders with threshold approval, goods receipts (partial, tolerance, reversal), short-close, PO and GRN PDFs | — |
+| M7 Sales | Sales orders with reservation on confirm, dispatches (partial, reversal), short-close, delivery note PDF | — |
+| M8 Dashboard and reports | Role-aware dashboard, R01–R12 with CSV/Excel export, global search, low-stock digest email | — |
+| M9 Hardening and UAT (Gate 3) | Rate limiting, security headers, optimistic concurrency, randomized posting tests, page smoke tests, Development demo data seeder, manual browser click-through of every role | Playwright end-to-end suite not written; load test not run; **OWASP ZAP baseline not run**; backup-restore rehearsal, accessibility audit and UAT not performed |
+| M10 Production and docs | README, user guide, architecture and contract docs, Docker image | **Azure deployment not performed** (no environment, secrets, backups or alerts provisioned); migration runbook and initial data load from company spreadsheets not done; final demonstration pending |
 
-## Open business rules (must be confirmed before the related phase)
+## Known limitations
 
-The master doc marks these as "pending business-rule confirmation".
-
-| # | Question | Blocks |
-|---|---|---|
-| BR-1 | Purchase order approval: always required, above an amount threshold, or by role only? Can the creator approve their own PO? | Phase 6 |
-| BR-2 | Stock reservations: enabled? Reserved on SO confirm, or manually? Do reservations expire? | Phase 7 |
-| BR-3 | Negative stock: never allowed (assumed default), or allowed for specific roles? | Phase 5 |
-| BR-4 | Costing / stock valuation: none for MVP, last purchase price, weighted average, or FIFO? (Dashboard "stock value" depends on it.) | Phases 5, 8 |
-| BR-5 | Tax on PO/SO lines: none, single rate per line, or per-product tax class? | Phases 6, 7 |
-| BR-6 | Adjustments: which reasons, and above what quantity/value does an adjustment need approval? | Phase 5 |
-| BR-7 | Transfers: does dispatch from source need separate authorization from the creator? | Phase 5 |
-| BR-8 | Warehouse-specific permissions (UserWarehouseAccess): in MVP or later? | Phase 3 |
-| BR-9 | Over-receipt: may a goods receipt exceed the ordered quantity (with tolerance %)? | Phase 6 |
-
-## Phase log
-
-### A1 — Backbone (branch feature/A1-backbone)
-
-- Single host (D1/C1): Web runs UI + /api/v1; Api is a class library; old API host and HTTP client removed.
-- Domain model for all 30 tables with workflows, calculators; Identity (Guid keys) with RolePermission / UserWarehouseAccess.
-- Migrations: IdentitySchema, DomainSchema, SeedReferenceData, DatabaseProtections, ReadCommittedSnapshot (InitialBaseline replaced).
-- Cross-cutting services (audit, numbering, idempotency, clock, settings, scope, paging, allowedActions), error model, rate limiting, security headers.
-- MudBlazor shell, sign-in, shared components; CI workflow, Dockerfile, ADRs 0001–0013, feature module guide.
-- Business-rule questions BR-1..BR-9 above are answered by decisions D1–D12 (docs/adr).
-
-
-### Phase 1 — Environment and solution setup (done)
-
-- Installed .NET SDK 10.0.405; SQL Server 2022 via `docker-compose.yml` (port 14333, data volume).
-- Solution `StockFlow.sln` with Domain / Application / Infrastructure / Api / Web + Unit/Integration test projects, references per Architecture.md.
-- EF Core 10.0.16 (SQL Server), `StockFlowDbContext`, conventions (decimal 18,4; string 256), UTC audit interceptor.
-- Initial migration `InitialBaseline` (empty schema baseline — domain tables wait for the Phase 2 ER review, per §13).
-- Central exception handling + standard response envelope; `/health/live`, `/health/ready`; OpenAPI + Swagger UI (dev); `GET /api/v1/system/info`.
-- Blazor dashboard shows live API + database status through a typed API client.
-- Tests: 16 passing (unit: paging, envelope; integration: health, envelope, exception→status mapping).
-- Acceptance (§29): builds ✔, starts locally ✔, DB connection ✔, initial migration ✔, health check ✔, git baseline ✔.
+- **QuestPDF** runs under the Community licence, which is free only below QuestPDF's revenue threshold
+  (USD 1M annual gross revenue at the time of writing). A larger company needs a commercial licence.
+- Demo documents are created at seeding time (order dates are back-dated up to 40 days, but postings carry the
+  seeding time), so the movement ledger shows one busy day.

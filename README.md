@@ -1,11 +1,43 @@
 # StockFlow
 
 Inventory and warehouse management for one company with several warehouses. .NET 10, one host:
-Blazor Web App (Interactive Server) + REST API `/api/v1`, EF Core 10 on SQL Server 2022, MudBlazor UI.
+Blazor Web App (Interactive Server) + REST API `/api/v1`, EF Core 10 on SQL Server 2022, MudBlazor UI,
+QuestPDF documents.
 
-Specification: [docs/spec](docs/spec). Architecture: [docs/Architecture.md](docs/Architecture.md).
-Decisions: [docs/adr](docs/adr). Building a module: [docs/architecture/feature-module-guide.md](docs/architecture/feature-module-guide.md).
-Plan: [docs/ROADMAP.md](docs/ROADMAP.md).
+- Status: [docs/ROADMAP.md](docs/ROADMAP.md) · milestone note: [docs/progress/mvp-build.md](docs/progress/mvp-build.md)
+- User guide (per role): [docs/user-guide.md](docs/user-guide.md)
+- Specification: [docs/spec](docs/spec) · architecture: [docs/Architecture.md](docs/Architecture.md) ·
+  decisions: [docs/adr](docs/adr) · building a module: [docs/architecture/feature-module-guide.md](docs/architecture/feature-module-guide.md)
+
+## Features
+
+- **Master data:** products (SKU, barcode, minimum stock, prices), two-level categories, units (whole or decimal),
+  warehouses, suppliers, customers; deactivation checks; CSV/Excel export; CSV import with dry run.
+- **Stock:** stock on hand per warehouse, movement ledger, low stock, in transit; moving average cost;
+  reservations; negative stock is never allowed.
+- **Documents and workflows:** stock adjustments (approval for decreases and above a value threshold),
+  opening stock, transfers (approve, dispatch, receive, variance review), purchase orders (threshold approval),
+  goods receipts, sales orders (reserve on confirm), dispatches; reversals; PDFs for PO, GRN, delivery note and
+  transfer note.
+- **Insight:** role-aware dashboard, reports R01–R12 with CSV/Excel export, global search, daily low-stock email.
+- **Security:** six roles with a permission matrix and warehouse scope, MFA (required for administrators),
+  lockout, password policy, audit log of every change, idempotent posting, rate limiting.
+
+## Architecture
+
+```
+Browser ──(SignalR, Blazor Server)──┐
+API client ──(HTTPS /api/v1)────────┤  StockFlow.Web (one ASP.NET Core host)
+                                    │    Razor components · controllers (StockFlow.Api) · auth · health
+                                    ▼
+                         StockFlow.Application (services, DTOs, permissions, posting engine)
+                                    ▼
+                         StockFlow.Infrastructure (EF Core, Identity, email, PDFs, storage) ──► SQL Server
+                         StockFlow.Domain (entities, workflows, calculators; no dependencies)
+```
+
+Pages and controllers call the same Application service interfaces; every call runs in its own DI scope.
+Only `Application/Inventory/Posting` writes the ledger and balances (enforced by an architecture test).
 
 ## Solution layout
 
@@ -46,7 +78,11 @@ dotnet run --project src/StockFlow.Web --launch-profile http     # http://localh
 ```
 
 In Development the app applies migrations and seeds demo users and warehouses at startup
-(`Database:MigrateOnStartup`, `Seed:DemoData`). To apply migrations by hand:
+(`Database:MigrateOnStartup`, `Seed:DemoData`). On an empty database it then creates **demo business data through
+the real services** (`StockFlow:SeedDemoData`, Development only; skipped once any product exists): 40 products,
+10 suppliers, 15 customers, opening stock in all three warehouses, and 20 purchase orders, 20 sales orders,
+10 transfers and 10 adjustments covering every status, with receipts and dispatches (one of each reversed).
+To start again, drop the `StockFlow` database and run the app. To apply migrations by hand:
 
 ```powershell
 dotnet ef database update --project src/StockFlow.Infrastructure --startup-project src/StockFlow.Web
@@ -76,11 +112,15 @@ Password for all: `StockFlow!2026`
 
 Warehouses: MAIN Main Warehouse, NORTH North Depot, SOUTH South Depot.
 
+**Administrator MFA (SEC-03):** System Administrators must use an authenticator app. On the first sign-in as
+`admin@stockflow.local` you are sent to `/account/mfa`: scan the QR code with an authenticator app, enter the
+6-digit code and keep the recovery codes. Later sign-ins ask for a code. The other demo users have no MFA.
+
 ## Test
 
 ```powershell
-dotnet test                                    # unit + architecture + integration
-dotnet test tests/StockFlow.UnitTests          # no database needed
+dotnet test tests/StockFlow.UnitTests          # unit + architecture, no database needed (322 tests)
+dotnet test tests/StockFlow.IntegrationTests   # real SQL Server (460 tests)
 ```
 
 Integration tests create a fresh database `StockFlow_Test_{guid}` with the migrations and drop it afterwards.
@@ -101,6 +141,12 @@ dotnet ef migrations has-pending-model-changes --project src/StockFlow.Infrastru
 docker build -t stockflow-web .
 docker run -p 8080:8080 -e ConnectionStrings__StockFlow="<connection string>" stockflow-web
 ```
+
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: restore, build with `-warnaserror`,
+check that the model matches the migrations, then unit and integration tests against a SQL Server service
+container.
 
 ## Secrets
 

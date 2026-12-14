@@ -22,5 +22,7 @@ ENV ASPNETCORE_URLS=http://+:8080 \
 # Liveness/readiness: probe GET /health/live and /health/ready from the platform (App Service health check).
 EXPOSE 8080
 COPY --from=build /app/publish .
+# Writable data folder for the non-root app user (logo uploads, emails saved without SMTP).
+RUN mkdir -p /app/App_Data && chown $APP_UID /app/App_Data
 USER $APP_UID
 ENTRYPOINT ["dotnet", "StockFlow.Web.dll"]

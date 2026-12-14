@@ -110,13 +110,20 @@ static async Task InitializeDatabaseAsync(WebApplication app)
     // Demo users have a published password: never seeded outside Development and Testing.
     var seedDemo = config.GetValue("Seed:DemoData", app.Environment.IsDevelopment())
                    && (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"));
+    // Demo business data (products, partners, documents in every status) through the real services: Development only.
+    var seedBusiness = seedDemo && app.Environment.IsDevelopment()
+                       && config.GetValue(StockFlow.Web.Hosting.DemoData.DemoBusinessDataSeeder.SettingKey, false);
     if (!migrate && !seedDemo) return;
 
-    await using var scope = app.Services.CreateAsyncScope();
-    if (migrate)
-        await scope.ServiceProvider.GetRequiredService<StockFlowDbContext>().Database.MigrateAsync();
-    if (seedDemo)
-        await scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync();
+    await using (var scope = app.Services.CreateAsyncScope())
+    {
+        if (migrate)
+            await scope.ServiceProvider.GetRequiredService<StockFlowDbContext>().Database.MigrateAsync();
+        if (seedDemo)
+            await scope.ServiceProvider.GetRequiredService<DemoDataSeeder>().SeedAsync();
+    }
+    if (seedBusiness)
+        await ActivatorUtilities.CreateInstance<StockFlow.Web.Hosting.DemoData.DemoBusinessDataSeeder>(app.Services).SeedAsync();
 }
 
 /// <summary>Exposed for WebApplicationFactory in integration tests.</summary>

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using StockFlow.Application.Abstractions;
 using StockFlow.Application.Auditing;
 using StockFlow.Application.Common;
+using StockFlow.Application.Documents;
 using StockFlow.Application.Idempotency;
 using StockFlow.Application.Inventory.Posting;
 using StockFlow.Application.Lookups;
@@ -34,7 +35,7 @@ public sealed class StockTransferService(
     ISettingsService settings,
     IPostingService posting,
     IPostingUnitOfWork unitOfWork,
-    ITransferNoteRenderer renderer) : IStockTransferService
+    IPdfDocumentRenderer pdf) : IStockTransferService
 {
     public const string EntityType = "StockTransfer";
     private static Workflow<TransferStatus> Flow => TransferWorkflow.Instance;
@@ -416,23 +417,47 @@ public sealed class StockTransferService(
         var company = (await settings.GetAsync(cancellationToken)).CompanyName;
         var received = t.ReceivedAt is not null;
 
-        TransferNoteParty Party(int warehouseId)
+        PdfParty Party(string heading, int warehouseId)
         {
             var w = warehouses[warehouseId];
-            var address = new[] { w.AddressLine1, w.AddressLine2, string.Join(" ", new[] { w.PostalCode, w.City }.Where(s => !string.IsNullOrWhiteSpace(s))), w.Region, w.Country }
-                .Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!).ToList();
-            return new TransferNoteParty(w.Code, w.Name, address);
+            var lines = new List<string> { $"{w.Name} ({w.Code})" };
+            lines.AddRange(PdfFormat.Address(w.AddressLine1, w.AddressLine2, w.City, w.Region, w.PostalCode, w.Country));
+            return new PdfParty(heading, lines);
         }
 
-        var model = new TransferNoteModel(
-            company, t.TransferNumber, EnumDisplay.Label(t.Status), Party(t.SourceWarehouseId), Party(t.DestinationWarehouseId),
-            names.Name(t.CreatedBy) ?? "", Date(t.CreatedAt)!,
-            names.Name(t.ApprovedBy), Date(t.ApprovedAt), names.Name(t.DispatchedBy), Date(t.DispatchedAt), names.Name(t.ReceivedBy), Date(t.ReceivedAt),
-            t.Notes,
-            t.Items.OrderBy(i => i.StockTransferItemId).Select(i => new TransferNoteLine(units[i.ProductId].Sku, units[i.ProductId].Name, units[i.ProductId].Code,
-                Qty(i.QuantityRequested), t.DispatchedAt is null ? "" : Qty(i.QuantityDispatched), received ? Qty(i.QuantityReceived) : "")).ToList(),
-            Date(clock.UtcNow)!);
-        return new TransferNoteFile($"{t.TransferNumber}.pdf", "application/pdf", renderer.Render(model));
+        static string Who(string? name, string? when) => name is null ? "-" : when is null ? name : $"{name}, {when}";
+
+        var dispatched = t.DispatchedAt is not null;
+        var rows = t.Items.OrderBy(i => i.StockTransferItemId).Select((i, n) => (IReadOnlyList<string>)
+        [
+            (n + 1).ToString(Culture), units[i.ProductId].Sku, units[i.ProductId].Name, units[i.ProductId].Code,
+            PdfFormat.Qty(i.QuantityRequested), dispatched ? PdfFormat.Qty(i.QuantityDispatched) : "", received ? PdfFormat.Qty(i.QuantityReceived) : "",
+        ]).ToList();
+
+        var bytes = pdf.Render(new PdfDocumentModel
+        {
+            CompanyName = company,
+            Title = "Transfer note",
+            Number = t.TransferNumber,
+            Status = EnumDisplay.Label(t.Status),
+            Facts =
+            [
+                new("Requested by", Who(names.Name(t.CreatedBy), Date(t.CreatedAt))),
+                new("Approved by", Who(names.Name(t.ApprovedBy), Date(t.ApprovedAt))),
+                new("Dispatched by", Who(names.Name(t.DispatchedBy), Date(t.DispatchedAt))),
+                new("Received by", Who(names.Name(t.ReceivedBy), Date(t.ReceivedAt))),
+            ],
+            Parties = [Party("From (source)", t.SourceWarehouseId), Party("To (destination)", t.DestinationWarehouseId)],
+            Table = new PdfTable(
+            [
+                new("#", 0.4f, PdfAlign.Right), new("SKU", 1.3f), new("Product", 3), new("Unit", 0.7f),
+                new("Requested", 1, PdfAlign.Right), new("Dispatched", 1, PdfAlign.Right), new("Received", 1, PdfAlign.Right),
+            ], rows),
+            Notes = t.Notes,
+            SignatureBoxes = ["Dispatched by", "Received by"],
+            Footer = $"Generated {PdfFormat.DateTime(clock.ToBusinessTime(clock.UtcNow))} by {user.FullName ?? user.UserName}",
+        });
+        return new TransferNoteFile($"{t.TransferNumber}.pdf", "application/pdf", bytes);
     }
 
     // ------------------------------------------------------------------ helpers

@@ -39,6 +39,9 @@ builder.Services.AddStockFlowRateLimiting(builder.Configuration);
 builder.Services.AddSingleton<Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler, ApiAuthorizationResultHandler>();
 builder.Services.AddScoped<Toaster>();
 builder.Services.AddScoped<ISettingsServiceAccessor, SettingsServiceAccessor>();
+// M4-08 nightly R12 reconciliation (Inventory:Reconciliation:Enabled / RunAt); off in Testing like the low-stock digest worker.
+if (!env.IsEnvironment("Testing"))
+    builder.Services.AddHostedService<StockFlow.Web.Inventory.ReconciliationBackgroundService>();
 builder.Services.AddHsts(o =>
 {
     o.MaxAge = TimeSpan.FromDays(365);

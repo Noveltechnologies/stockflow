@@ -126,6 +126,6 @@ in the final integration pass). Form-data endpoints added: `GET /stock-adjustmen
 `{ rowVersion, reason?, comment? }`; DELETE takes `rowVersion` in the body or as `?rowVersion=` (base64), returns 204.
 Sort aliases `number`, `warehouse`, `source`, `destination` map to the DTO property names.
 "No average cost yet" = `Product.AverageCost` = 0. A counted adjustment whose lines all match on hand at posting
-posts no ledger rows (reversal then only changes the status). The transfer note is rendered by
-`ITransferNoteRenderer` (Application/Transfers) → `Infrastructure/Documents/TransferNotePdf` (QuestPDF Community).
+posts no ledger rows (reversal then only changes the status). The transfer note is rendered by the
+shared `IPdfDocumentRenderer` / `PdfDocumentModel` (same header/footer as the order PDFs; QuestPDF Community).
 `OpeningStockImportService.CommitAsync` creates and posts one Opening Stock adjustment per warehouse in one transaction.

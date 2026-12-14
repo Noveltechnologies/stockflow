@@ -9,7 +9,7 @@
 @* S-37 Dispatch form: lines with reserved quantity remaining and "dispatch now" (at most the reserved remaining). *@
 <PageTitle>@Title · StockFlow</PageTitle>
 <OrderStyles />
-<UnsavedChangesGuard Dirty="_dirty" />
+<UnsavedChangesGuard Dirty="_dirty" DirtyCheck="() => _dirty" />
 
 <PageHeader Title="@Title" StatusText="@(_dispatch is null ? null : "Draft")" Breadcrumbs="_breadcrumbs">
     <Actions>

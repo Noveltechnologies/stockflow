@@ -5,9 +5,12 @@
 @code {
     [Parameter] public bool Dirty { get; set; }
 
+    /// <summary>Read at navigation time, so a form that clears its flag and navigates in the same handler is not asked.</summary>
+    [Parameter] public Func<bool>? DirtyCheck { get; set; }
+
     private async Task OnBeforeNavigation(LocationChangingContext context)
     {
-        if (!Dirty) return;
+        if (!(DirtyCheck?.Invoke() ?? Dirty)) return;
         var confirmed = await ConfirmDialog.ShowAsync(Dialogs, new ConfirmOptions("Discard changes?",
             "You have unsaved changes on this page. Leave and discard them?", ConfirmText: "Discard changes", Destructive: true));
         if (confirmed is null) context.PreventNavigation();

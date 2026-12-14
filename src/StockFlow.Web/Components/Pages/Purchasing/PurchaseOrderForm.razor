@@ -13,7 +13,7 @@
 @* S-30 Purchase order form (mockup "PO form"): header fields, lines, totals preview and the approval hint. *@
 <PageTitle>@Title · StockFlow</PageTitle>
 <OrderStyles />
-<UnsavedChangesGuard Dirty="_dirty" />
+<UnsavedChangesGuard Dirty="_dirty" DirtyCheck="() => _dirty" />
 
 <PageHeader Title="@Title" StatusText="@(_loaded ? "Draft" : null)" Breadcrumbs="_breadcrumbs">
     <Actions>

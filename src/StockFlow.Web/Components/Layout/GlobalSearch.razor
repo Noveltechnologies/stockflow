@@ -3,7 +3,7 @@
 @inject NavigationManager Navigation
 
 <div class="sf-global-search" role="search">
-    <MudAutocomplete T="SearchResultDto" Value="_selected" ValueChanged="OnSelected" SearchFunc="SearchAsync"
+    <MudAutocomplete @ref="_autocomplete" T="SearchResultDto" Value="_selected" ValueChanged="OnSelected" SearchFunc="SearchAsync"
                      ToStringFunc="@(r => r?.Title)" Placeholder="Search PO-2026-..., SKU or name"
                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" IconSize="Size.Small"
                      Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="300" MinCharacters="2"
@@ -27,6 +27,7 @@
 </div>
 
 @code {
+    private MudAutocomplete<SearchResultDto>? _autocomplete;
     private SearchResultDto? _selected;
     private string? _text;
     private string? _lastQuery;
@@ -59,7 +60,13 @@
         var query = _text?.Trim();
         if (query is not { Length: >= 2 }) return;
         var results = query == _lastQuery ? _lastResults : await Search.SearchAsync(query);
-        if (results.Count > 0) Go(results[0]);
+        if (results.Count == 0) return;
+        Go(results[0]);
+        if (_autocomplete is not null)
+        {
+            await _autocomplete.CloseMenuAsync();
+            await _autocomplete.ClearAsync();
+        }
     }
 
     private void Go(SearchResultDto result)

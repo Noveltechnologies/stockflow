@@ -9,7 +9,7 @@
 @* S-32 Goods receipt form: every open PO line with ordered / received / outstanding and "receive now". *@
 <PageTitle>@Title · StockFlow</PageTitle>
 <OrderStyles />
-<UnsavedChangesGuard Dirty="_dirty" />
+<UnsavedChangesGuard Dirty="_dirty" DirtyCheck="() => _dirty" />
 
 <PageHeader Title="@Title" StatusText="@(_receipt is null ? null : "Draft")" Breadcrumbs="_breadcrumbs">
     <Actions>

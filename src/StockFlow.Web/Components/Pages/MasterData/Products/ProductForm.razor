@@ -14,7 +14,7 @@
 
 <PageTitle>@(IsNew ? "New product" : $"Edit {_original?.Sku}") · StockFlow</PageTitle>
 <MdStyles />
-<UnsavedChangesLock IsDirty="IsDirty" />
+<UnsavedChangesLock IsDirty="IsDirty" DirtyCheck="() => IsDirty" />
 
 <PageHeader Title="@(IsNew ? "New product" : $"Edit {_original?.Sku}")" Breadcrumbs="_breadcrumbs" />
 

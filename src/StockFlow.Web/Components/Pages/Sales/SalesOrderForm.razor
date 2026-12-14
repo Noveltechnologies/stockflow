@@ -14,7 +14,7 @@
 @* S-35 Sales order form (mockup "SO form"): customer, warehouse, lines with Available, Ship to card, Confirm and reserve. *@
 <PageTitle>@Title · StockFlow</PageTitle>
 <OrderStyles />
-<UnsavedChangesGuard Dirty="_dirty" />
+<UnsavedChangesGuard Dirty="_dirty" DirtyCheck="() => _dirty" />
 
 <PageHeader Title="@Title" StatusText="@(_loaded ? "Draft" : null)" Breadcrumbs="_breadcrumbs">
     <Actions>

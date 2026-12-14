@@ -5,11 +5,14 @@
     [Inject] private IDialogService Dialogs { get; set; } = default!;
     [Parameter] public bool IsDirty { get; set; }
 
+    /// <summary>Read at navigation time, so a form that clears its flag and navigates in the same handler is not asked.</summary>
+    [Parameter] public Func<bool>? DirtyCheck { get; set; }
+
     private bool _asking;
 
     private async Task OnBeforeNavigation(LocationChangingContext context)
     {
-        if (!IsDirty || _asking) return;
+        if (!(DirtyCheck?.Invoke() ?? IsDirty) || _asking) return;
         _asking = true;
         try
         {

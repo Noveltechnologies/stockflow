@@ -5,8 +5,8 @@
 # For local demos and development only. The app runs in the Development environment so that it applies
 # migrations and seeds demo users and demo business data on first start. Never expose it publicly.
 #
-# The SQL Server password defaults to a demo-only value. To use your own, set MSSQL_SA_PASSWORD in a
-# .env file next to this one (see .env.example; .env is never committed).
+# Settings: optional .env file next to this one; every setting and its default is in .env.example.
+# The SQL Server password defaults to a demo-only value (.env is never committed).
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
@@ -31,16 +31,33 @@ services:
     depends_on:
       sqlserver:
         condition: service_healthy
+    # Every value below can be set in .env; see .env.example for what each one does.
     environment:
       ASPNETCORE_ENVIRONMENT: "Development"
       ASPNETCORE_URLS: "http://+:8080"
-      ConnectionStrings__StockFlow: "Server=sqlserver,1433;Database=StockFlow;User Id=sa;Password=${MSSQL_SA_PASSWORD:-StockFlow_Demo_Sql_2026};TrustServerCertificate=True;Encrypt=True"
-      Database__MigrateOnStartup: "true"
-      Seed__DemoData: "true"
-      StockFlow__SeedDemoData: "true"
+      ConnectionStrings__StockFlow: "Server=sqlserver,1433;Database=${STOCKFLOW_DB_NAME:-StockFlow};User Id=sa;Password=${MSSQL_SA_PASSWORD:-StockFlow_Demo_Sql_2026};TrustServerCertificate=True;Encrypt=True"
+      Database__MigrateOnStartup: "${DB_MIGRATE_ON_STARTUP:-true}"
+      Seed__DemoData: "${SEED_DEMO_USERS:-true}"
+      StockFlow__SeedDemoData: "${SEED_DEMO_BUSINESS_DATA:-true}"
+      Email__Smtp__Host: "${SMTP_HOST:-}"
+      Email__Smtp__Port: "${SMTP_PORT:-587}"
+      Email__Smtp__EnableSsl: "${SMTP_ENABLE_SSL:-true}"
+      Email__Smtp__UserName: "${SMTP_USERNAME:-}"
+      Email__Smtp__Password: "${SMTP_PASSWORD:-}"
+      Email__Smtp__From: "${SMTP_FROM:-stockflow@localhost}"
+      LowStockDigest__WorkerEnabled: "${LOW_STOCK_DIGEST_ENABLED:-true}"
+      Inventory__Reconciliation__Enabled: "${RECONCILIATION_ENABLED:-true}"
+      Inventory__Reconciliation__RunAt: "${RECONCILIATION_RUN_AT:-02:00}"
+      RateLimiting__SignInPerMinute: "${RATE_LIMIT_SIGNIN_PER_MINUTE:-10}"
+      RateLimiting__ApiPerUserPerMinute: "${RATE_LIMIT_API_PER_USER_PER_MINUTE:-300}"
+      Logging__LogLevel__Default: "${LOG_LEVEL:-Information}"
+    volumes:
+      # Uploaded company logo and, without SMTP, saved emails.
+      - stockflow-app-data:/app/App_Data
     ports:
       - "${WEB_PORT:-8080}:8080"
     restart: unless-stopped
 
 volumes:
   stockflow-sql-data:
+  stockflow-app-data:

@@ -36,7 +36,10 @@ status. Everything stays in a Docker volume between runs.
 | `docker compose down` | Stop (data kept) |
 | `docker compose down -v` | Stop and delete the database, to start again from fresh demo data |
 
-Ports: app `8080`, SQL Server `14333`. If either is taken, set `WEB_PORT` or `MSSQL_PORT` in a `.env` file.
+**Settings** (optional): copy `.env.example` to `.env` and edit it. It lists every setting with its default,
+grouped as ports, database, startup and demo data, email (SMTP), background jobs, security and logging.
+For example, if port `8080` or `14333` is taken, change `WEB_PORT` or `MSSQL_PORT`. Without SMTP settings,
+emails such as password-reset links are saved as files: `docker compose exec web ls App_Data/emails`.
 The stack is for demos and development only: it runs in the Development environment with published demo
 passwords. Never expose it to the internet.
 

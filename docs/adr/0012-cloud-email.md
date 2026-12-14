@@ -1,6 +1,6 @@
 # ADR 0012: D12 — Azure App Service, Azure SQL, SMTP
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 The MVP needs a simple managed deployment.

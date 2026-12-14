@@ -1,0 +1,31 @@
+name: Feature or change request
+description: Propose something new or a change to an approved rule.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The MVP scope is fixed by the requirements specification v1.1 (docs/requirements).
+        Anything outside it, or a change to a numbered rule, is a change request.
+  - type: textarea
+    id: need
+    attributes:
+      label: Business need
+      description: Who needs it, and what problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+  - type: input
+    id: affects
+    attributes:
+      label: Rules or screens affected
+      placeholder: BR-SAL-03, S-24
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria

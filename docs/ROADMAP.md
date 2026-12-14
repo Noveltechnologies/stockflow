@@ -1,8 +1,8 @@
 # StockFlow status
 
 The original 10-phase plan and its open business-rule questions are closed: the rules were settled in
-[docs/spec](spec) and the ADRs ([docs/adr](adr)). This page tracks the MVP backlog milestones
-(`docs/spec/mvp-backlog.xlsx`, sheet "Milestones"). Detail: [progress/mvp-build.md](progress/mvp-build.md).
+[docs/requirements](requirements) and the ADRs ([docs/adr](adr)). This page tracks the MVP backlog milestones
+(`docs/requirements/mvp-backlog.xlsx`, sheet "Milestones"). Detail: [progress/mvp-build.md](progress/mvp-build.md).
 
 Status as of 14 Dec 2026: **MVP feature-complete (M1–M8); hardening (M9) and production (M10) partly done.**
 
@@ -17,7 +17,7 @@ Status as of 14 Dec 2026: **MVP feature-complete (M1–M8); hardening (M9) and p
 | M7 Sales | Sales orders with reservation on confirm, dispatches (partial, reversal), short-close, delivery note PDF | — |
 | M8 Dashboard and reports | Role-aware dashboard, R01–R12 with CSV/Excel export, global search, low-stock digest email | — |
 | M9 Hardening and UAT (Gate 3) | Rate limiting, security headers, optimistic concurrency, randomized posting tests, page smoke tests, Development demo data seeder, manual browser click-through of every role | Playwright end-to-end suite not written; load test not run; **OWASP ZAP baseline not run**; backup-restore rehearsal, accessibility audit and UAT not performed |
-| M10 Production and docs | README, user guide, architecture and contract docs, Docker image | **Azure deployment not performed** (no environment, secrets, backups or alerts provisioned); migration runbook and initial data load from company spreadsheets not done; final demonstration pending |
+| M10 Production and docs | README with a one-command quick start, `docker compose up` demo stack (app + database + demo data, checked in CI from a fresh copy), user guide, architecture and contract docs, all requirements documents in [requirements](requirements), Docker image, MIT licence, Gitleaks secret scan in CI, branch protection, issue templates, release v1.0.0 ([CHANGELOG](../CHANGELOG.md)) | **Azure deployment not performed** (no environment, secrets, backups or alerts provisioned); migration runbook and initial data load from company spreadsheets not done; the final demonstration runs from a fresh copy with demo data (`docker compose up`) |
 
 ## Known limitations
 

@@ -1,6 +1,6 @@
 # ADR 0010: D10 — Warehouse scope in MVP
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Warehouse staff must only see and act on their own warehouses.

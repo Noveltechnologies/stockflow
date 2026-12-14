@@ -6,8 +6,39 @@ QuestPDF documents.
 
 - Status: [docs/ROADMAP.md](docs/ROADMAP.md) · milestone note: [docs/progress/mvp-build.md](docs/progress/mvp-build.md)
 - User guide (per role): [docs/user-guide.md](docs/user-guide.md)
-- Specification: [docs/spec](docs/spec) · architecture: [docs/Architecture.md](docs/Architecture.md) ·
+- Requirements (all source documents): [docs/requirements](docs/requirements) · architecture: [docs/Architecture.md](docs/Architecture.md) ·
   decisions: [docs/adr](docs/adr) · building a module: [docs/architecture/feature-module-guide.md](docs/architecture/feature-module-guide.md)
+
+## Quick start (demo in one command)
+
+You need only [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose)
+and Git. No .NET SDK, no configuration files.
+
+```bash
+git clone https://github.com/Noveltechnologies/stockflow.git
+cd stockflow
+docker compose up --build
+```
+
+The first run downloads the SQL Server and .NET images and builds the app (about 5–10 minutes, depending on
+your connection); later runs start in under a minute. When the log shows `Now listening on: http://[::]:8080`,
+open **http://localhost:8080** and sign in as `inventory@stockflow.local` with password `StockFlow!2026`
+(all demo users are [listed below](#demo-users-development-only)).
+
+On first start the app creates the database, applies the migrations and loads the demo data: 7 users,
+3 warehouses, 40 products, suppliers, customers, opening stock and orders, transfers and adjustments in every
+status. Everything stays in a Docker volume between runs.
+
+| Command | Does |
+|---|---|
+| `docker compose up -d --build` | Start in the background |
+| `docker compose logs -f web` | Follow the app log |
+| `docker compose down` | Stop (data kept) |
+| `docker compose down -v` | Stop and delete the database, to start again from fresh demo data |
+
+Ports: app `8080`, SQL Server `14333`. If either is taken, set `WEB_PORT` or `MSSQL_PORT` in a `.env` file.
+The stack is for demos and development only: it runs in the Development environment with published demo
+passwords. Never expose it to the internet.
 
 ## Features
 
@@ -53,21 +84,18 @@ tests/
   StockFlow.IntegrationTests/ Real SQL Server; WebApplicationFactory fixture
 ```
 
-## Prerequisites
+## Developer setup (run from source)
 
-- .NET SDK 10.0.405 (pinned in `global.json`)
-- Docker Desktop (SQL Server 2022)
-
-## First-time setup
+Needs the .NET SDK 10.0.405 (pinned in `global.json`) and Docker for SQL Server.
 
 ```powershell
-Copy-Item .env.example .env            # set MSSQL_SA_PASSWORD (never committed)
-docker compose up -d                   # SQL Server on localhost,14333
+Copy-Item .env.example .env            # optional: your own MSSQL_SA_PASSWORD (never committed)
+docker compose up -d sqlserver         # only SQL Server, on localhost,14333
 dotnet tool restore                    # dotnet-ef 10.0.16
 
 # Connection string in the Web project's user-secrets (never committed)
 dotnet user-secrets set "ConnectionStrings:StockFlow" `
-  "Server=localhost,14333;Database=StockFlow;User Id=sa;Password=<password>;TrustServerCertificate=True;Encrypt=True" `
+  "Server=localhost,14333;Database=StockFlow;User Id=sa;Password=<MSSQL_SA_PASSWORD, default StockFlow_Demo_Sql_2026>;TrustServerCertificate=True;Encrypt=True" `
   --project src/StockFlow.Web
 ```
 
@@ -124,7 +152,8 @@ dotnet test tests/StockFlow.IntegrationTests   # real SQL Server (460 tests)
 ```
 
 Integration tests create a fresh database `StockFlow_Test_{guid}` with the migrations and drop it afterwards.
-They use `STOCKFLOW_TEST_SQL` if set (CI), otherwise `localhost,14333` with the password from `.env`.
+They use `STOCKFLOW_TEST_SQL` if set (CI), otherwise `localhost,14333` with the password from `.env`, or the
+compose default when there is no `.env` (start the database with `docker compose up -d sqlserver`).
 
 ## Migrations
 
@@ -135,7 +164,9 @@ dotnet ef migrations add <Name> --project src/StockFlow.Infrastructure --startup
 dotnet ef migrations has-pending-model-changes --project src/StockFlow.Infrastructure --startup-project src/StockFlow.Web
 ```
 
-## Docker
+## Docker image
+
+`docker compose up` (above) is the demo. To build and run only the production image:
 
 ```powershell
 docker build -t stockflow-web .
@@ -146,9 +177,14 @@ docker run -p 8080:8080 -e ConnectionStrings__StockFlow="<connection string>" st
 
 `.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: restore, build with `-warnaserror`,
 check that the model matches the migrations, then unit and integration tests against a SQL Server service
-container.
+container; a Gitleaks secret scan of the full history; and a `docker compose up` smoke test that checks the app
+starts from a fresh copy with its demo data. `main` is protected: changes land through pull requests with green CI.
 
 ## Secrets
 
 Nothing secret is committed. Development: `.env` (docker) and `dotnet user-secrets` (Web). Deployed:
 environment variables / Key Vault (`ConnectionStrings__StockFlow`, `Smtp__*`).
+
+## Licence
+
+[MIT](LICENSE). QuestPDF is used under its Community licence; see [docs/ROADMAP.md](docs/ROADMAP.md#known-limitations).

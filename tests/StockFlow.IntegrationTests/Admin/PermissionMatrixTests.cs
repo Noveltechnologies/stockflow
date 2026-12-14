@@ -4,7 +4,7 @@ using StockFlow.IntegrationTests.Infrastructure;
 namespace StockFlow.IntegrationTests.Admin;
 
 /// <summary>
-/// M2-11: the 6 roles × permissions of docs/spec/04-roles-permissions.md, checked against the seeded database through
+/// M2-11: the 6 roles × permissions of docs/requirements/specification-v1.1/04-roles-permissions.md, checked against the seeded database through
 /// the authorization guard (one seeded user per role). "Scoped" counts as granted (warehouse scope is tested elsewhere).
 /// Also checks the real endpoints of the administration, dashboard and report modules for every role.
 /// </summary>

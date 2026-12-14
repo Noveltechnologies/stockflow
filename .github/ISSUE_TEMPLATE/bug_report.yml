@@ -1,0 +1,48 @@
+name: Bug report
+description: Something in StockFlow does not work as the requirements say.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Sign in as warehouse@stockflow.local
+        2. Open Stock > Transfers
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: rule
+    attributes:
+      label: Requirement or rule
+      description: The rule or screen it breaks, if known (for example BR-INV-04 or S-19).
+  - type: dropdown
+    id: role
+    attributes:
+      label: Signed-in role
+      options:
+        - System Administrator
+        - Inventory Manager
+        - Warehouse Manager
+        - Purchase Manager
+        - Sales Manager
+        - Viewer
+        - Not signed in / API
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v1.0.0
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Remove passwords, tokens and personal data before pasting.

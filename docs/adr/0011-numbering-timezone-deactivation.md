@@ -1,6 +1,6 @@
 # ADR 0011: D11 — Numbering, time zone, deactivation
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Documents need readable numbers, dates need one business calendar, and master data must not disappear under open work.

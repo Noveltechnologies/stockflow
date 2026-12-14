@@ -1,0 +1,5 @@
+# Reviewed Gitleaks false positives (14 Dec 2026). Each line is a finding fingerprint.
+# Sample Idempotency-Key UUID in the API spec example, not a credential:
+495241b815380be486b5f7c3bf2d95e23cc50af2:docs/spec/05-api.md:generic-api-key:59
+# Throwaway passwords in a password-reset integration test, not real credentials:
+428e8369d516c2f99d15c5b79e5f6f23037a4406:tests/StockFlow.IntegrationTests/Admin/AccountSecurityTests.cs:generic-api-key:135

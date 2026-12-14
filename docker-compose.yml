@@ -1,13 +1,19 @@
-# Local development infrastructure for StockFlow.
-# Secrets come from a local .env file (never committed). Copy .env.example to .env first.
+# StockFlow demo stack: `docker compose up` starts SQL Server, the app and demo data. No other steps.
+#   App:  http://localhost:8080   (demo users in README.md, password StockFlow!2026)
+#   Only the database (for `dotnet run`):  docker compose up -d sqlserver
+#
+# For local demos and development only. The app runs in the Development environment so that it applies
+# migrations and seeds demo users and demo business data on first start. Never expose it publicly.
+#
+# The SQL Server password defaults to a demo-only value. To use your own, set MSSQL_SA_PASSWORD in a
+# .env file next to this one (see .env.example; .env is never committed).
 services:
   sqlserver:
     image: mcr.microsoft.com/mssql/server:2022-latest
-    container_name: stockflow-sql
     environment:
       ACCEPT_EULA: "Y"
       MSSQL_PID: "Developer"
-      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env}"
+      MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-StockFlow_Demo_Sql_2026}"
     ports:
       - "${MSSQL_PORT:-14333}:1433"
     volumes:
@@ -16,8 +22,25 @@ services:
       test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$${MSSQL_SA_PASSWORD}\" -Q \"SELECT 1\" || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 10
-      start_period: 20s
+      retries: 15
+      start_period: 30s
+
+  web:
+    build: .
+    image: stockflow-web:local
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: "Development"
+      ASPNETCORE_URLS: "http://+:8080"
+      ConnectionStrings__StockFlow: "Server=sqlserver,1433;Database=StockFlow;User Id=sa;Password=${MSSQL_SA_PASSWORD:-StockFlow_Demo_Sql_2026};TrustServerCertificate=True;Encrypt=True"
+      Database__MigrateOnStartup: "true"
+      Seed__DemoData: "true"
+      StockFlow__SeedDemoData: "true"
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    restart: unless-stopped
 
 volumes:
   stockflow-sql-data:

@@ -5,7 +5,7 @@ namespace StockFlow.IntegrationTests.Infrastructure;
 /// <summary>
 /// Connection settings for the throw-away test database. CI sets STOCKFLOW_TEST_SQL (a connection string without a
 /// database); locally it falls back to the docker container on localhost,14333 with the sa password from the
-/// repository's gitignored .env file (MSSQL_SA_PASSWORD).
+/// repository's gitignored .env file (MSSQL_SA_PASSWORD), or else the docker-compose.yml demo default.
 /// </summary>
 public static class TestDatabase
 {
@@ -16,9 +16,8 @@ public static class TestDatabase
         var fromEnv = Environment.GetEnvironmentVariable(EnvironmentVariable);
         if (!string.IsNullOrWhiteSpace(fromEnv)) return fromEnv;
 
-        var password = ReadEnvFile("MSSQL_SA_PASSWORD")
-            ?? throw new InvalidOperationException(
-                $"Set {EnvironmentVariable} or put MSSQL_SA_PASSWORD in the repository's .env file to run integration tests.");
+        // Same fallback as docker-compose.yml: a demo-only password for the local throwaway container.
+        var password = ReadEnvFile("MSSQL_SA_PASSWORD") ?? "StockFlow_Demo_Sql_2026";
         return new SqlConnectionStringBuilder
         {
             DataSource = "localhost,14333",

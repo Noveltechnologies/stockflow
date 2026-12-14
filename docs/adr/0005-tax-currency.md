@@ -1,6 +1,6 @@
 # ADR 0005: D5 — One currency, per-line discount and tax
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 The MVP sells and buys in one currency with simple line-level tax.

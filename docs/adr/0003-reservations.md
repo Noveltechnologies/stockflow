@@ -1,6 +1,6 @@
 # ADR 0003: D3 — Reservations always on
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Confirmed sales orders must not be promised stock that another order takes.

@@ -1,6 +1,6 @@
 # ADR 0002: D2 — No negative stock, no backdating
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Stock must never go below zero and history must not be rewritten.

@@ -1,6 +1,6 @@
 # ADR 0001: D1 — One host for UI and API
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 The UI and the API must share authentication, authorization and business services without duplicating them or adding a network hop.

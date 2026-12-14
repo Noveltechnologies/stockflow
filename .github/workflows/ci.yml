@@ -70,10 +70,41 @@ jobs:
           name: test-results
           path: TestResults
 
-  docker:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Gitleaks (full history)
+        # Reviewed false positives are listed in .gitleaksignore.
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 git /repo --redact --verbose
+
+  compose-demo:
+    # Proves the one-command demo works from a fresh copy: docker compose up -> app + database + demo data.
     runs-on: ubuntu-latest
     needs: build-test
     steps:
       - uses: actions/checkout@v7
-      - name: Build Web image
-        run: docker build -t stockflow-web:${{ github.sha }} .
+      - name: docker compose up
+        run: docker compose up -d --build
+      - name: Wait for the app
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/health/ready >/dev/null; then echo "ready after $((i*5))s"; break; fi
+            sleep 5
+          done
+          curl -fsS http://localhost:8080/health/ready
+          curl -fsS -o /dev/null http://localhost:8080/sign-in
+      - name: Demo data present
+        run: |
+          for i in $(seq 1 36); do
+            n=$(docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P StockFlow_Demo_Sql_2026 -d StockFlow -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM catalog.Product" | tr -d '[:space:]')
+            echo "products: $n"
+            [ "${n:-0}" -ge 40 ] && exit 0
+            sleep 5
+          done
+          exit 1
+      - name: Logs
+        if: always()
+        run: docker compose logs --tail 200 web

@@ -1,6 +1,6 @@
 # ADR 0006: D6 — Approvals and no self-approval
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Risky documents need a second person.

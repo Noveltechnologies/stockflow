@@ -1,6 +1,6 @@
 # ADR 0004: D4 — Moving weighted average cost
 
-Status: Accepted (2026-12, from docs/spec/06-reports-quality-overview.md)
+Status: Accepted (2026-12, from docs/requirements/specification-v1.1/06-reports-quality-overview.md)
 
 ## Context
 Stock valuation and cost of goods need one simple, auditable method.

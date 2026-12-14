@@ -221,7 +221,7 @@ public class DashboardAndReportTests(StockFlowWebFactory factory)
     }
 
     [Fact]
-    public async Task Export_writes_csv_and_xlsx_and_R12_is_listed_but_not_available()
+    public async Task Export_writes_csv_and_xlsx_and_R12_runs_for_OpeningStock_holders_only()
     {
         var d = await ReportTestData.GetAsync(factory);
         var csv = await factory.ClientFor(Users.Viewer).GetAsync($"/api/v1/reports/R01?format=csv&warehouseId={d.WarehouseId}");
@@ -234,9 +234,11 @@ public class DashboardAndReportTests(StockFlowWebFactory factory)
 
         var inventoryCatalog = await (await factory.ClientFor(Users.Inventory).GetAsync("/api/v1/reports")).JsonAsync();
         var r12 = inventoryCatalog.GetProperty("data").EnumerateArray().Single(r => r.GetProperty("code").GetString() == "R12");
-        Assert.False(r12.GetProperty("available").GetBoolean());
-        Assert.Equal(11, inventoryCatalog.GetProperty("data").EnumerateArray().Count(r => r.GetProperty("available").GetBoolean()));
-        Assert.Equal(HttpStatusCode.NotFound, (await factory.ClientFor(Users.Inventory).GetAsync("/api/v1/reports/R12")).StatusCode);
+        Assert.True(r12.GetProperty("available").GetBoolean());
+        Assert.Equal(12, inventoryCatalog.GetProperty("data").EnumerateArray().Count(r => r.GetProperty("available").GetBoolean()));
+        var r12Run = await factory.ClientFor(Users.Inventory).GetAsync($"/api/v1/reports/R12?warehouseId={d.WarehouseId}&differencesOnly=true");
+        Assert.Equal(HttpStatusCode.OK, r12Run.StatusCode);
+        Assert.Equal(0, (await r12Run.JsonAsync()).GetProperty("data").GetProperty("totalRowCount").GetInt32()); // no differences
 
         var viewerCatalog = await (await factory.ClientFor(Users.Viewer).GetAsync("/api/v1/reports")).JsonAsync();
         Assert.DoesNotContain(viewerCatalog.GetProperty("data").EnumerateArray(), r => r.GetProperty("code").GetString() == "R12");

@@ -79,21 +79,21 @@ else
         <div class="sf-dash-work">
             @if (d.PurchaseOrdersAwaitingApproval is { } poa)
             {
-                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?status=Submitted")">
+                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?tab=awaiting-approval")">
                     <div class="sf-tile-value">@poa</div>
                     <div class="sf-tile-caption">POs awaiting approval</div>
                 </a>
             }
             @if (d.PurchaseOrdersOpenForReceipt is { } por)
             {
-                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?status=open")">
+                <a class="sf-tile sf-tile--small" href="@Link("/purchase-orders?tab=open-for-receipt")">
                     <div class="sf-tile-value">@por</div>
                     <div class="sf-tile-caption">POs open for receipt</div>
                 </a>
             }
             @if (d.SalesOrdersAwaitingDispatch is { } so)
             {
-                <a class="sf-tile sf-tile--small" href="@Link("/sales-orders?status=open")">
+                <a class="sf-tile sf-tile--small" href="@Link("/sales-orders?tab=awaiting-dispatch")">
                     <div class="sf-tile-value">@so</div>
                     <div class="sf-tile-caption">SOs awaiting dispatch</div>
                 </a>

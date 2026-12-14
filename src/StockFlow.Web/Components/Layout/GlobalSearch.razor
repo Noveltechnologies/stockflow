@@ -8,6 +8,7 @@
                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Outlined.Search" IconSize="Size.Small"
                      Variant="Variant.Outlined" Margin="Margin.Dense" DebounceInterval="300" MinCharacters="2"
                      ResetValueOnEmptyText="true" CoerceText="false" Clearable="true" MaxItems="8"
+                     TextChanged="OnTextChanged" OnKeyDown="OnKeyDownAsync"
                      aria-label="Global search">
         <ItemTemplate Context="r">
             <div class="sf-search-item">
@@ -27,13 +28,43 @@
 
 @code {
     private SearchResultDto? _selected;
+    private string? _text;
+    private string? _lastQuery;
+    private IReadOnlyList<SearchResultDto> _lastResults = [];
+    private DateTime _navigatedAt;
 
-    private async Task<IEnumerable<SearchResultDto>> SearchAsync(string? text, CancellationToken cancellationToken) =>
-        string.IsNullOrWhiteSpace(text) ? [] : await Search.SearchAsync(text.Trim(), cancellationToken);
+    private async Task<IEnumerable<SearchResultDto>> SearchAsync(string? text, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return [];
+        var query = text.Trim();
+        var results = await Search.SearchAsync(query, cancellationToken);
+        (_lastQuery, _lastResults) = (query, results);
+        return results;
+    }
+
+    private void OnTextChanged(string? text) => _text = text;
 
     private void OnSelected(SearchResultDto? result)
     {
         _selected = null;
-        if (result is not null) Navigation.NavigateTo(result.Url);
+        if (result is not null) Go(result);
+    }
+
+    /// <summary>Enter opens the first result, also when pressed before the debounced search has shown the list.</summary>
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key is not ("Enter" or "NumpadEnter")) return;
+        await Task.Yield(); // the autocomplete handles a highlighted item itself first
+        if (DateTime.UtcNow - _navigatedAt < TimeSpan.FromSeconds(1)) return;
+        var query = _text?.Trim();
+        if (query is not { Length: >= 2 }) return;
+        var results = query == _lastQuery ? _lastResults : await Search.SearchAsync(query);
+        if (results.Count > 0) Go(results[0]);
+    }
+
+    private void Go(SearchResultDto result)
+    {
+        _navigatedAt = DateTime.UtcNow;
+        Navigation.NavigateTo(result.Url);
     }
 }

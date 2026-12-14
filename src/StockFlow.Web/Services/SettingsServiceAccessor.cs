@@ -6,12 +6,20 @@ namespace StockFlow.Web.Services;
 public interface ISettingsServiceAccessor
 {
     Task<string> GetCompanyNameAsync();
+    /// <summary>Company name and whether a logo is set (shell and sign-in pages show /api/v1/settings/logo then).</summary>
+    Task<ShellBrand> GetBrandAsync();
     Task<CompanySettingDto?> TryGetAsync();
 }
 
 public sealed class SettingsServiceAccessor(ISettingsService settings, ILogger<SettingsServiceAccessor> logger) : ISettingsServiceAccessor
 {
     public async Task<string> GetCompanyNameAsync() => (await TryGetAsync())?.CompanyName is { Length: > 0 } name ? name : "StockFlow";
+
+    public async Task<ShellBrand> GetBrandAsync()
+    {
+        var settings = await TryGetAsync();
+        return new ShellBrand(settings?.CompanyName is { Length: > 0 } name ? name : "StockFlow", !string.IsNullOrWhiteSpace(settings?.LogoBlobPath));
+    }
 
     public async Task<CompanySettingDto?> TryGetAsync()
     {
@@ -26,3 +34,5 @@ public sealed class SettingsServiceAccessor(ISettingsService settings, ILogger<S
         }
     }
 }
+
+public sealed record ShellBrand(string CompanyName, bool HasLogo);

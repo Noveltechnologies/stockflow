@@ -31,16 +31,6 @@ public interface IReportService
 public sealed class ReportService(IStockFlowDbContext db, ICurrentUser user, IAuthorizationGuard guard, IBusinessClock clock, IServiceProvider services)
     : IReportService
 {
-    /// <summary>Catalogue entries shown even when no implementation is registered (R12 belongs to the posting module).</summary>
-    private static readonly ReportDefinitionDto[] Placeholders =
-    [
-        new("R12", "Ledger reconciliation", "Does every balance equal the sum of its ledger rows?", ReportGroup.Control, false, false,
-            [new("product", "Product"), new("warehouse", "Warehouse"), new("balanceOnHand", "Balance on hand", ReportColumnType.Quantity),
-             new("ledgerSum", "Ledger sum", ReportColumnType.Quantity), new("difference", "Difference", ReportColumnType.Quantity)], []),
-    ];
-
-    private static readonly Dictionary<string, string> PlaceholderPermissions = new() { ["R12"] = Permissions.InventoryOpeningStock };
-
     private static readonly Lazy<IReadOnlyList<Type>> DiscoveredTypes = new(() => typeof(ReportService).Assembly.GetTypes()
         .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IReport).IsAssignableFrom(t) && t.GetConstructor(Type.EmptyTypes) is not null)
         .ToList());
@@ -55,25 +45,12 @@ public sealed class ReportService(IStockFlowDbContext db, ICurrentUser user, IAu
     public IReadOnlyList<ReportDefinitionDto> GetCatalog()
     {
         guard.Require(Permissions.ReportsView);
-        var list = Reports.Where(r => user.HasPermission(r.Permission)).Select(ToDto).ToList();
-        foreach (var p in Placeholders)
-            if (list.All(r => !r.Code.Equals(p.Code, StringComparison.OrdinalIgnoreCase)) && user.HasPermission(PlaceholderPermissions[p.Code]))
-                list.Add(p);
-        return list.OrderBy(r => r.Code, StringComparer.Ordinal).ToList();
+        return Reports.Where(r => user.HasPermission(r.Permission)).Select(ToDto).ToList();
     }
 
     public ReportDefinitionDto GetDefinition(string code)
     {
-        guard.Require(Permissions.ReportsView);
-        var report = Find(code);
-        if (report is not null)
-        {
-            guard.Require(report.Permission);
-            return ToDto(report);
-        }
-        var placeholder = Placeholders.FirstOrDefault(p => p.Code.Equals(code, StringComparison.OrdinalIgnoreCase)) ?? throw AppException.NotFound("Report");
-        guard.Require(PlaceholderPermissions[placeholder.Code]);
-        return placeholder;
+        return ToDto(Require(code));
     }
 
     public async Task<ReportFilterOptionsDto> GetFilterOptionsAsync(string code, CancellationToken cancellationToken = default)
@@ -171,14 +148,7 @@ public sealed class ReportService(IStockFlowDbContext db, ICurrentUser user, IAu
     private IReport Require(string code)
     {
         guard.Require(Permissions.ReportsView);
-        var report = Find(code);
-        if (report is null)
-        {
-            // Known but not implemented here (R12): permission first, then "not available".
-            var placeholder = Placeholders.FirstOrDefault(p => p.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
-            if (placeholder is not null) guard.Require(PlaceholderPermissions[placeholder.Code]);
-            throw AppException.NotFound("Report");
-        }
+        var report = Find(code) ?? throw AppException.NotFound("Report");
         guard.Require(report.Permission);
         return report;
     }

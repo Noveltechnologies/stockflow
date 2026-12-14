@@ -17,7 +17,14 @@
 
 <div class="sf-signin-card">
     <div class="sf-brand sf-brand--large">
-        <span class="sf-logo" aria-hidden="true">S</span>
+        @if (_hasLogo)
+        {
+            <img class="sf-logo-img" src="/api/v1/settings/logo" alt="" aria-hidden="true" />
+        }
+        else
+        {
+            <span class="sf-logo" aria-hidden="true">S</span>
+        }
         <span class="sf-brand-name">@_companyName</span>
     </div>
 
@@ -114,12 +121,13 @@
     private Step _step = Step.Password;
     private string? _error;
     private string _companyName = "StockFlow";
+    private bool _hasLogo;
 
     protected override async Task OnInitializedAsync()
     {
         Input ??= new SignInInput();
         Code ??= new CodeInput();
-        _companyName = await Settings.GetCompanyNameAsync();
+        (_companyName, _hasLogo) = await Settings.GetBrandAsync();
         if (HttpMethods.IsGet(HttpContext.Request.Method))
         {
             if (HttpContext.User.Identity?.IsAuthenticated == true)

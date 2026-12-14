@@ -11,7 +11,14 @@
         <MudIconButton Icon="@Icons.Material.Outlined.Menu" Color="Color.Inherit" Edge="Edge.Start" Size="Size.Small"
                        OnClick="ToggleNav" aria-label="Toggle navigation" />
         <a href="/" class="sf-brand" aria-label="StockFlow home">
-            <span class="sf-logo" aria-hidden="true">S</span>
+            @if (_hasLogo)
+            {
+                <img class="sf-logo-img" src="/api/v1/settings/logo" alt="" aria-hidden="true" />
+            }
+            else
+            {
+                <span class="sf-logo" aria-hidden="true">S</span>
+            }
             <span class="sf-brand-name">@_companyName</span>
         </a>
         <AuthorizeView>
@@ -40,8 +47,9 @@
 @code {
     private bool _navOpen = true;
     private string _companyName = "StockFlow";
+    private bool _hasLogo;
 
-    protected override async Task OnInitializedAsync() => _companyName = await Settings.GetCompanyNameAsync();
+    protected override async Task OnInitializedAsync() => (_companyName, _hasLogo) = await Settings.GetBrandAsync();
 
     private void ToggleNav() => _navOpen = !_navOpen;
 }

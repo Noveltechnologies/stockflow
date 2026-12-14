@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.0.1 — 14 Dec 2026
+
+### Added
+
+- `.env.example` documents every setting the app reads, in 7 groups: ports, database, startup and demo
+  data, email (SMTP), background jobs, security, logging. Each setting has its default and an explanation.
+  The file is optional: `docker compose up` still works without a `.env`.
+- docker compose passes every setting to the app (before, only the ports and the SQL password were used).
+- Unit tests keep `.env.example` and `docker-compose.yml` in step.
+
+### Fixed
+
+- In the Docker container the app could not write to `App_Data`, so uploading a company logo failed, and so
+  did saving emails (such as password-reset links) when no SMTP server is set. The folder is now writable
+  by the app user and kept in its own volume.
+
 ## v1.0.0 — 14 Dec 2026
 
 First release: the StockFlow MVP as defined by the requirements specification v1.1

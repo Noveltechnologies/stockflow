@@ -135,12 +135,12 @@ public class ReportFrameworkTests
     }
 
     [Fact]
-    public void Report_codes_are_unique_R01_to_R11()
+    public void Report_codes_are_unique_R01_to_R12()
     {
         var codes = typeof(IReport).Assembly.GetTypes()
             .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IReport).IsAssignableFrom(t))
             .Select(t => ((IReport)Activator.CreateInstance(t)!).Code).Order().ToList();
-        Assert.Equal(Enumerable.Range(1, 11).Select(i => $"R{i:00}"), codes);
+        Assert.Equal(Enumerable.Range(1, 12).Select(i => $"R{i:00}"), codes);
     }
 }
 

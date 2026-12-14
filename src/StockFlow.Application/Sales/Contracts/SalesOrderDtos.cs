@@ -170,7 +170,8 @@ public sealed record SalesOrderLineRequest
     public decimal Quantity { get; init; }
     public decimal UnitPrice { get; init; }
     public decimal DiscountPercent { get; init; }
-    public decimal TaxRatePercent { get; init; }
+    /// <summary>Null = Settings.DefaultTaxRatePercent.</summary>
+    public decimal? TaxRatePercent { get; init; }
 }
 
 /// <summary>

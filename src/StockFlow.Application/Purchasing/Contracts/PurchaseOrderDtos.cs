@@ -183,7 +183,8 @@ public sealed record PurchaseOrderLineRequest
     public decimal Quantity { get; init; }
     public decimal UnitPrice { get; init; }
     public decimal DiscountPercent { get; init; }
-    public decimal TaxRatePercent { get; init; }
+    /// <summary>Null = Settings.DefaultTaxRatePercent (BR-PUR-02).</summary>
+    public decimal? TaxRatePercent { get; init; }
 }
 
 /// <summary>

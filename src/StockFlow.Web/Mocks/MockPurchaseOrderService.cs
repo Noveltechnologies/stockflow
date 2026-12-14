@@ -233,7 +233,7 @@ public sealed class MockPurchaseOrderService(OrdersMockStore store, ICurrentUser
             item.QuantityOrdered = l.Quantity;
             item.UnitPrice = l.UnitPrice;
             item.DiscountPercent = l.DiscountPercent;
-            item.TaxRatePercent = l.TaxRatePercent;
+            item.TaxRatePercent = l.TaxRatePercent ?? 0;
             return item;
         }).ToList();
         po.RecalculateTotals();

@@ -75,6 +75,7 @@ public static class DependencyInjection
         services.AddSingleton<StockFlow.Application.Transfers.ITransferNoteRenderer, StockFlow.Infrastructure.Documents.TransferNotePdf>(); // transfer note PDF (QuestPDF)
         services.AddHostedService<LowStockDigestWorker>();
         services.AddScoped<DemoDataSeeder>();
+        services.AddSingleton<StockFlow.Application.Documents.IPdfDocumentRenderer, StockFlow.Infrastructure.Documents.QuestPdfDocumentRenderer>(); // ADR-0014
 
         services.AddHealthChecks().AddDbContextCheck<StockFlowDbContext>("database", tags: ["ready"]);
         return services;

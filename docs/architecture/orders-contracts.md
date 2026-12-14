@@ -1,8 +1,10 @@
 # Purchasing and sales service contracts (UI-R1)
 
 The purchasing and sales screens (S-29 to S-38) call four application-service interfaces. Their DTOs are the
-`/api/v1` DTOs field for field, so the API controllers and the Blazor pages share one contract. Until the real
-services exist, in-memory mocks in `src/StockFlow.Web/Mocks/` implement the interfaces (see the last section).
+`/api/v1` DTOs field for field, so the API controllers and the Blazor pages share one contract. The real implementations
+(`PurchaseOrderService`, `GoodsReceiptService` in `Application/Purchasing`; `SalesOrderService`,
+`SalesDispatchService` in `Application/Sales`) are registered by convention, so the in-memory mocks in
+`src/StockFlow.Web/Mocks/` no longer load (see the last section).
 
 | Interface | File | API base |
 |---|---|---|
@@ -35,6 +37,17 @@ DTOs: `PurchaseOrderDtos.cs`, `GoodsReceiptDtos.cs` (Purchasing/Contracts) and `
 - **allowedActions.** `AllowedActions` uses the vocabulary below. Build it with
   `AllowedActions.For(workflow, status, user, inScope)` plus `.Add`/`.AddExtra`. The pages render only these
   buttons and never apply permission rules themselves (UI-R2).
+
+## Contract extensions (C-orders)
+
+- `PurchaseOrderLineRequest.TaxRatePercent` and `SalesOrderLineRequest.TaxRatePercent` are `decimal?`: null means
+  `Settings.DefaultTaxRatePercent` (BR-PUR-02). The pages still send the value they show.
+- Action sub-resources take `DocumentActionRequest { rowVersion, reason }` (Purchasing/Contracts). DELETE takes the
+  row version as `?rowVersion=<base64>` or the same JSON body.
+- Templates: `GET /purchase-orders/{id}/receipts/new` and `GET /sales-orders/{id}/dispatches/new`.
+- `over_receipt` with several lines over: one error per line (`lines[{poLineId}].quantity`), `Details` = first line.
+- PDFs: `GET /purchase-orders/{id}/pdf`, `/goods-receipts/{id}/pdf`, `/sales-dispatches/{id}/pdf` (delivery note,
+  no prices) built with `IPdfDocumentRenderer` (ADR-0014).
 
 ## allowedActions vocabulary
 
@@ -165,6 +178,11 @@ Notes:
 - **Reverse**: restores both and reopens the SO for dispatch.
 
 ## Mocks (sample data)
+
+**Status:** all four interfaces have real implementations, so `AddOrderMocksIfMissing` registers none of the order
+mocks and none of the sample-catalogue lookup decorators (they are only added when at least one order mock is
+added), even with `UseMockServices = true`. The "Sample data" badge disappears. The mock classes stay for the unit
+tests in `tests/StockFlow.UnitTests/Mocks/`. The description below is historical.
 
 - **Location.** `src/StockFlow.Web/Mocks/` holds an `OrdersMockStore` singleton, a seed and one
   `Mock*Service` per interface.
